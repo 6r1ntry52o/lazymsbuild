@@ -17,6 +17,7 @@ pub mod compdb;
 pub mod config;
 pub mod diag;
 pub mod doctor;
+pub mod editor;
 pub mod engine;
 pub mod extract;
 pub mod fsutil;

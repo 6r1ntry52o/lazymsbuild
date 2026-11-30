@@ -37,13 +37,13 @@ jobs:
         run: dotnet build logger -c Release
 
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Tests
         # Without MSBuild the integration tests skip themselves; here they must run.
         env:
           LAZYMSBUILD_REQUIRE_MSBUILD: "1"
-        run: cargo test --all --locked --no-fail-fast
+        run: cargo test --workspace --locked --no-fail-fast
 
   msrv:
     name: minimum Rust version
@@ -54,4 +54,4 @@ jobs:
         run: |
           rustup toolchain install 1.89 --profile minimal --no-self-update
           rustup default 1.89
-      - run: cargo check --all --locked
+      - run: cargo check --workspace --locked

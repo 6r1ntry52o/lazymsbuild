@@ -90,6 +90,21 @@ b build · r rebuild · c clean · s sync · x menu · ? help · q quit
 
 ビルド中も、移動、ログのスクロール、DB の状態の確認ができます。別のビルド、構成の切り替え、クリーン、同期は、ビルドが終わるまで待ちます。
 
+## GUI
+
+`lazymsbuild-gui.exe -C <repository>` で Windows の GUI を起動します。ソリューションを明示する
+場合は `--solution <file>` を付けます。`tkinter` の Python アプリからは、コンソールを出さずに
+次のように起動できます。
+
+```python
+subprocess.Popen([exe, "-C", root])
+```
+
+`-C` にはリポジトリの中のどのフォルダを渡しても、根を見つけて開きます（ソリューションが複数あれば一覧から選びます）。
+
+GUI では構成ごとの DB の状態（DB の有無・項目数・カバレッジ・古いプロジェクト・更新時刻）の表、構成の切り替え、Build、Rebuild、Clean、Sync、Refresh、ログの末尾追従、診断一覧の表示、
+実行中の操作のキャンセルができます。診断をクリックすると、設定したエディタで該当箇所を開きます。
+
 ## コマンド
 
 | コマンド | 内容 |

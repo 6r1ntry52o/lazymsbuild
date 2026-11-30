@@ -39,7 +39,7 @@ jobs:
         run: dotnet build logger -c Release
 
       - name: Build lazymsbuild
-        run: cargo build --release --locked -p lazymsbuild --target ${{ matrix.target }}
+        run: cargo build --release --locked -p lazymsbuild -p lazymsbuild-gui --target ${{ matrix.target }}
 
       - name: Third-party licenses
         run: |
@@ -52,6 +52,7 @@ jobs:
           $name = "lazymsbuild-${{ github.ref_name }}-${{ matrix.target }}"
           New-Item -ItemType Directory $name | Out-Null
           Copy-Item "target\${{ matrix.target }}\release\lazymsbuild.exe" $name
+          Copy-Item "target\${{ matrix.target }}\release\lazymsbuild-gui.exe" $name
           Copy-Item logger\bin\Release\net472\LazyMsBuild.Logger.dll $name
           Copy-Item README.md, README.ja.md, CHANGELOG.md, LICENSE-MIT, LICENSE-APACHE, THIRD_PARTY.md, THIRD_PARTY_LICENSES.html $name
           Copy-Item scripts\install-extractor.ps1 $name

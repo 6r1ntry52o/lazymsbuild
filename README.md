@@ -118,6 +118,24 @@ When the repository has several solutions, it first lists them, starting on the 
 While a build runs you can move around, scroll the log and read the database status; another
 build, a configuration switch, Clean and Sync wait until it ends.
 
+## GUI
+
+Run `lazymsbuild-gui.exe -C <repository>` to open the Windows GUI, or add
+`--solution <file>` when the solution must be explicit. From Python's `tkinter`, start it without
+opening a console:
+
+```python
+subprocess.Popen([exe, "-C", root])
+```
+
+`-C` may name any folder in the repository: the GUI finds its root (and lists the solutions when
+there are several).
+
+The GUI shows a table of every configuration's database (present, entries, coverage, stale
+projects, updated) and can switch configurations, Build, Rebuild, Clean, Sync, Refresh, follow the build log,
+show diagnostics, and cancel a running operation. Click a diagnostic to open its source in the
+configured editor.
+
 ## Commands
 
 | Command | What it does |

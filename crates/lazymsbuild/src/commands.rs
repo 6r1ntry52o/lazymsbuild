@@ -407,18 +407,18 @@ pub fn status(global: &Global, args: &StatusArgs) -> Result<i32> {
         };
         let active = current.active_profile().ok();
         let active_text = active.as_ref().map(ToString::to_string);
+        let statuses = engine::profile_statuses(&current)?;
         let mut profiles = Vec::new();
-        for profile in &current.solution.profiles {
-            let report = check::run(&current, profile)?;
+        for status in &statuses {
             profiles.push(json!({
-                "profile": profile.to_string(),
-                "active": active.as_ref().is_some_and(|p| p == profile),
-                "database_exists": report.database_exists,
-                "entries": report.entries,
-                "coverage": {"covered": report.coverage.covered, "total": report.coverage.total},
-                "stale": report.stale.len(),
-                "updated_at": report.updated_at,
-                "folder": current.profile_dir(profile),
+                "profile": status.profile.to_string(),
+                "active": status.active,
+                "database_exists": status.database_exists,
+                "entries": status.entries,
+                "coverage": {"covered": status.covered, "total": status.total},
+                "stale": status.stale,
+                "updated_at": status.updated_at,
+                "folder": status.folder,
             }));
         }
         if !global.json {

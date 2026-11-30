@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use serde::Serialize;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -39,6 +40,42 @@ pub enum Event {
     Note(String),
     /// The status as written to `status.json`.
     Status(Box<Status>),
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProfileStatus {
+    pub profile: Profile,
+    pub active: bool,
+    pub database_exists: bool,
+    pub entries: usize,
+    pub covered: usize,
+    pub total: usize,
+    pub stale: usize,
+    pub updated_at: Option<String>,
+    pub folder: PathBuf,
+}
+
+pub fn profile_statuses(workspace: &Workspace) -> Result<Vec<ProfileStatus>> {
+    let active = workspace.active_profile().ok();
+    workspace
+        .solution
+        .profiles
+        .iter()
+        .map(|profile| {
+            let report = check::run(workspace, profile)?;
+            Ok(ProfileStatus {
+                profile: profile.clone(),
+                active: active.as_ref().is_some_and(|active| active == profile),
+                database_exists: report.database_exists,
+                entries: report.entries,
+                covered: report.coverage.covered,
+                total: report.coverage.total,
+                stale: report.stale.len(),
+                updated_at: report.updated_at,
+                folder: workspace.profile_dir(profile),
+            })
+        })
+        .collect()
 }
 
 /// How an operation ended.

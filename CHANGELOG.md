@@ -11,6 +11,7 @@ events) carry a `format_version` and follow the same rules.
 
 ### Added
 
+- A Windows GUI (`lazymsbuild-gui`) for switching configurations and running build operations.
 - Per-configuration compilation database directories and retained clangd background indexes.
 - `lazymsbuild switch` and `lazymsbuild status`, with `--all-solutions` status and JSON output.
 - Managed repository-specific clangd user configuration blocks for `[clangd] index =
