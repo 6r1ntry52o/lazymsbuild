@@ -13,7 +13,7 @@ use crate::extract::{build_log, design_time};
 use crate::msbuild::locate;
 use crate::solution::{self, Profile};
 use crate::workspace::Workspace;
-use crate::{clangd, git};
+use crate::{clangd, git, paths};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -389,6 +389,26 @@ fn workspace_checks(
     }
 
     // clangd configuration
+    if workspace.config.clangd.index == crate::config::ClangdIndex::PerConfiguration
+        && let (Some(p), Some(file)) = (profile, workspace.clangd_user_config())
+    {
+        let expected = workspace.profile_dir(p);
+        let configured = clangd::managed_block_dir(&file, &workspace.root);
+        if configured.as_ref().is_some_and(|dir| paths::same(dir, &expected)) {
+            items.push("clangd index", Level::Ok, format!("points to {}", items.path(&expected)), None);
+        } else {
+            items.push(
+                "clangd index",
+                Level::Warn,
+                "managed block is missing or points to another configuration",
+                Some(if options.report {
+                    "run `lazymsbuild switch` for the active configuration".into()
+                } else {
+                    format!("run `lazymsbuild switch \"{p}\"`")
+                }),
+            );
+        }
+    }
     match workspace.output_mode() {
         OutputMode::RepoRoot => {
             let file = workspace.root.join(clangd::FILE_NAME);
@@ -407,7 +427,7 @@ fn workspace_checks(
             }
         }
         OutputMode::External => {
-            let file = clangd::user_config_path();
+            let file = workspace.clangd_user_config();
             let c = file.as_deref().map(clangd::inspect).unwrap_or_default();
             if c.exists && c.missing.is_empty() {
                 items.push("clangd user configuration", Level::Ok, "removes MSVC precompiled-header flags", None);

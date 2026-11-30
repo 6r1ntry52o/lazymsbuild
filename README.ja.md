@@ -32,6 +32,7 @@ b build · r rebuild · c clean · s sync · x menu · ? help · q quit
 - **Visual Studio と同じようにビルドする。** 入口は常にソリューションなので、ソリューション構成の対応付けがそのまま効きます。プロジェクト単体のビルドもソリューションのターゲット経由です。IDE と同じく、Visual Studio 2022 の 64 ビット版 MSBuild とコンパイラを使います。
 - **ビルドしなくても完全な DB。** `lazymsbuild sync` が全プロジェクトのデザインタイム評価から DB を作ります。以後はビルドのたびに、コンパイルしたファイルのエントリを、MSBuild が実際に実行したコマンドラインで更新します。
 - **clang のツールが探す場所に置く。** `compile_commands.json` はリポジトリのルートに置くので、clangd も clang-tidy も自分で見つけます。`git status` には出ません。
+- **構成の切り替えが速く完全。** 構成ごとに DB と clangd のバックグラウンド索引を持ち、`lazymsbuild switch` でまとめて切り替えます。
 - **「最新か？」に答える。** `lazymsbuild check` はカバレッジ、古くなったプロジェクト、clangd が代わりに読んでしまう DB を報告します。`lazymsbuild doctor` は clangd までの経路全体を確かめます。
 - **ビルドは独立して走る。** 状態は `status.json` にあるので、TUI が見えていてもいなくても、エディタが状態を表示し、終了を通知できます。
 - **何も外に出さない。** テレメトリ、ネットワーク通信、自動更新はありません。
@@ -98,6 +99,8 @@ b build · r rebuild · c clean · s sync · x menu · ? help · q quit
 | `lazymsbuild sync [--profile C\|P]` | ビルドせずに DB を埋める |
 | `lazymsbuild build [--target T] [--profile C\|P] [--rebuild\|--clean]` | TUI なしでビルドし、DB を更新する |
 | `lazymsbuild check [--profile C\|P]` | DB は完全で最新か |
+| `lazymsbuild switch <C\|P> [--force]` | 構成を現在のものにし、clangd の DB/索引先を合わせる |
+| `lazymsbuild status [--all-solutions]` | 構成を替えずに全構成の DB 状態を表示する |
 | `lazymsbuild doctor [--report]` | clangd に必要なものは揃っているか（`--report` はパスを伏せる。issue 用） |
 | `lazymsbuild path [--db\|--state\|--config]` | 各ファイルの場所（エディタはパスを自前で組み立てず、これを呼ぶ） |
 | `lazymsbuild completions <shell>` | シェル補完スクリプト（powershell, bash, zsh, fish, elvish） |
@@ -112,7 +115,7 @@ b build · r rebuild · c clean · s sync · x menu · ? help · q quit
 |---|---|
 | `compile_commands.json` | 現在の構成の DB。`output.path` で `build/` などへ移せます。clangd はそこでも見つけますが、clang-tidy には `-p build` が要ります |
 | `.clangd` | 無ければ `init` が書きます。MSVC のプリコンパイル済みヘッダーのフラグを clangd に無視させます |
-| `.cache/clangd/` | clangd のインデックス（clangd が作ります） |
+| `%LOCALAPPDATA%\clangd\config.yaml` | リポジトリ専用の管理節で、現在の構成フォルダを clangd に指示します |
 
 `init` はこれらを `.git/info/exclude` に書きます。クローンごとのローカルな設定なので、追跡されているファイルは変わりません。既に追跡されている `compile_commands.json` や `.clangd` には書き込みません。
 
@@ -124,7 +127,14 @@ b build · r rebuild · c clean · s sync · x menu · ? help · q quit
 |---|---|
 | `%APPDATA%\lazymsbuild\config.toml` | 個人の設定（`%XDG_CONFIG_HOME%\lazymsbuild` か `%LAZYMSBUILD_CONFIG_DIR%` でも可） |
 | リポジトリのルートの `.lazymsbuild.toml` | チームで共有する設定（任意。コミットする） |
-| `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\` | 状態: 構成ごとの DB、`status.json`、`errors.txt`、ログ。消しても構いません |
+| `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\profiles\<solution>-<hash>\<C>_<P>\` | 構成ごとの `compile_commands.json`、`meta.json`、clangd の索引。消しても構いません |
+| `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\` | その他の状態: `status.json`、`errors.txt`、ログ。消しても構いません |
+
+既定の `[clangd] index = "per-configuration"` では、`lazymsbuild init` と `switch` が clangd
+のユーザー `config.yaml` に印のある管理節を書きます。変更するのはこのリポジトリだけを対象とする
+`PathMatch` 節だけで、その前後の個人設定は保ちます。構成を替えたら clangd を再起動して、
+選んだ構成の索引を開きます。`[clangd] index = "shared"` にすると管理節を消し、公開した
+`compile_commands.json` と以前と同じ共有索引を使います。
 
 ## DB を完全に保つしくみ
 

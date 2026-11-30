@@ -141,11 +141,27 @@ pub struct InitConfig {
     pub ignore: IgnoreMode,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClangdIndex {
+    #[default]
+    PerConfiguration,
+    Shared,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClangdConfig {
     /// clangd.exe used by `doctor`. Empty: PATH, Mason, Visual Studio's LLVM, the VS Code extension.
     pub path: Option<PathBuf>,
+    /// Whether clangd keeps a separate background index for each configuration.
+    pub index: ClangdIndex,
+}
+
+impl Default for ClangdConfig {
+    fn default() -> Self {
+        Self { path: None, index: ClangdIndex::PerConfiguration }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -298,6 +314,7 @@ mod tests {
         assert_eq!(config.output.mode, OutputMode::RepoRoot);
         assert_eq!(config.output.path, PathBuf::from("compile_commands.json"));
         assert_eq!(config.init.ignore, IgnoreMode::Exclude);
+        assert_eq!(config.clangd.index, ClangdIndex::PerConfiguration);
         assert_eq!(config.logs.keep, 20);
     }
 
@@ -333,6 +350,14 @@ quit = ["q", "ctrl+q"]
     #[test]
     fn invalid_values_are_errors() {
         assert!(parse("[output]\nmode = \"elsewhere\"").is_err());
+        assert!(parse("[clangd]\nindex = \"elsewhere\"").is_err());
+    }
+
+    #[test]
+    fn clangd_index_can_use_the_shared_database() {
+        let (config, warnings) = parse("[clangd]\nindex = \"shared\"").unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!(config.clangd.index, ClangdIndex::Shared);
     }
 
     #[test]

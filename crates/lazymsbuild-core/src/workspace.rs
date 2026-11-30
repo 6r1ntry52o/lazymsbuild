@@ -6,8 +6,9 @@
 //! ```text
 //! active\compile_commands.json        external mode only
 //! profiles\<solution>-<hash>\         one folder per solution
-//!   <Config>_<Platform>.json          the configuration's database (the master copy)
-//!   <Config>_<Platform>.meta.json     entry -> project, source (A/B), times, last build
+//!   <Config>_<Platform>\
+//!     compile_commands.json           the configuration's database (the master copy)
+//!     meta.json                       entry -> project, source (A/B), times, last build
 //! status.json                          what the build is doing (docs/formats.md)
 //! errors.txt                           errors and warnings of the last build, MSVC format
 //! logs\<stamp>.log                     build logs (the newest `logs.keep`)
@@ -39,6 +40,8 @@ pub struct OpenOptions {
     pub state_root: Option<PathBuf>,
     /// The user configuration directory, instead of searching for it (tests).
     pub user_config_dir: Option<PathBuf>,
+    /// clangd's user configuration file, instead of `%LOCALAPPDATA%\clangd\config.yaml` (tests).
+    pub clangd_user_config: Option<PathBuf>,
 }
 
 /// The local state file (`state.json`).
@@ -106,6 +109,7 @@ pub struct Workspace {
     /// `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>`.
     pub state_dir: PathBuf,
     pub local: LocalState,
+    clangd_user_config: Option<PathBuf>,
 }
 
 impl Workspace {
@@ -159,6 +163,7 @@ impl Workspace {
             warnings: loaded.warnings,
             state_dir,
             local,
+            clangd_user_config: options.clangd_user_config.clone().or_else(crate::clangd::user_config_path),
         })
     }
 
@@ -230,12 +235,37 @@ impl Workspace {
         ))
     }
 
+    pub fn profile_dir(&self, profile: &Profile) -> PathBuf {
+        self.profiles_dir().join(profile.file_stem())
+    }
+
     pub fn profile_db_path(&self, profile: &Profile) -> PathBuf {
-        self.profiles_dir().join(format!("{}.json", profile.file_stem()))
+        self.profile_dir(profile).join("compile_commands.json")
     }
 
     pub fn profile_meta_path(&self, profile: &Profile) -> PathBuf {
-        self.profiles_dir().join(format!("{}.meta.json", profile.file_stem()))
+        self.profile_dir(profile).join("meta.json")
+    }
+
+    /// Moves databases written by older versions into the per-configuration directories.
+    pub fn migrate_profile_files(&self, profile: &Profile) -> Result<()> {
+        let old_dir = self.profiles_dir();
+        let new_dir = self.profile_dir(profile);
+        for (old, new) in [
+            (old_dir.join(format!("{}.json", profile.file_stem())), self.profile_db_path(profile)),
+            (old_dir.join(format!("{}.meta.json", profile.file_stem())), self.profile_meta_path(profile)),
+        ] {
+            if old.is_file() && !new.exists() {
+                std::fs::create_dir_all(&new_dir).with_context(|| format!("cannot create {}", new_dir.display()))?;
+                std::fs::rename(&old, &new)
+                    .with_context(|| format!("cannot move {} to {}", old.display(), new.display()))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn clangd_user_config(&self) -> Option<PathBuf> {
+        self.clangd_user_config.clone()
     }
 
     pub fn status_path(&self) -> PathBuf {
@@ -434,6 +464,7 @@ mod tests {
                 solution: solution.map(|s| self.root.join(s)),
                 state_root: Some(self.state.clone()),
                 user_config_dir: Some(self.config.clone()),
+                clangd_user_config: Some(self.config.join("clangd").join("config.yaml")),
             }
         }
 
@@ -496,5 +527,25 @@ mod tests {
         assert_eq!(repo.opened(""), "sub/B.sln");
         // A solution in the directory being worked in goes first.
         assert_eq!(repo.opened("other"), "other/C.sln");
+    }
+
+    #[test]
+    fn old_profile_files_are_renamed_into_the_profile_directory() {
+        let repo = Repo::new(&["A.sln"]);
+        let workspace = Workspace::open(&repo.options("", Some("A.sln"))).unwrap();
+        let profile = Profile::new("Debug", "x64");
+        let profiles = workspace.profiles_dir();
+        std::fs::create_dir_all(&profiles).unwrap();
+        let old_db = profiles.join("Debug_x64.json");
+        let old_meta = profiles.join("Debug_x64.meta.json");
+        std::fs::write(&old_db, b"database").unwrap();
+        std::fs::write(&old_meta, b"metadata").unwrap();
+
+        workspace.migrate_profile_files(&profile).unwrap();
+
+        assert!(!old_db.exists());
+        assert!(!old_meta.exists());
+        assert_eq!(std::fs::read(workspace.profile_db_path(&profile)).unwrap(), b"database");
+        assert_eq!(std::fs::read(workspace.profile_meta_path(&profile)).unwrap(), b"metadata");
     }
 }

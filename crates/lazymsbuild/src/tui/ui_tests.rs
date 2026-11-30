@@ -48,6 +48,7 @@ fn harness() -> Harness {
         solution: Some(repo.join("Basic.sln")),
         state_root: Some(base.join("state")),
         user_config_dir: Some(base.join("config")),
+        clangd_user_config: Some(base.join("config").join("clangd").join("config.yaml")),
     })
     .unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();

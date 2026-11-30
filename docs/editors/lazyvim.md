@@ -266,14 +266,18 @@ clangd does not watch `compile_commands.json`; it reads it again the next time i
 command. A buffer that is open picks up the new flags at its next edit, a file opened afterwards at
 once. That is usually enough. To restart clangd whenever a build or sync ends, set
 `vim.g.lazymsbuild_restart_clangd = true` (a restart re-parses every open file).
+After `lazymsbuild switch "<Configuration|Platform>"`, run `:LspRestart` so clangd opens the
+selected configuration's retained background index.
 
 ## External mode
 
 With `lazymsbuild init --mode external`, the database is outside the repository and clangd has to
 be told where. Set `vim.g.lazymsbuild_external = true`: the plugin asks `lazymsbuild path --db`
 when the LSP starts and adds `--compile-commands-dir`. The directory is taken from where Neovim was
-started, so this serves one project per Neovim. For clangd's settings in external mode, add the
-block `lazymsbuild init --mode external` prints to `%LOCALAPPDATA%\clangd\config.yaml`.
+started, so this serves one project per Neovim. With the default per-configuration index,
+`lazymsbuild init` writes the repository-specific block in
+`%LOCALAPPDATA%\clangd\config.yaml` itself. With `[clangd] index = "shared"`, add the block
+printed by `init` manually.
 
 ## Notes
 

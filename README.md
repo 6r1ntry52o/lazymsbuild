@@ -39,6 +39,8 @@ b build · r rebuild · c clean · s sync · x menu · ? help · q quit
   compiled, with the exact command lines MSBuild ran.
 - **Found where clang tools look.** `compile_commands.json` goes to the repository root, where
   clangd and clang-tidy find it by themselves, and it never shows up in `git status`.
+- **Fast, complete configuration switches.** Each configuration keeps its own database and clangd
+  background index; `lazymsbuild switch` selects both.
 - **Answers "is it up to date?".** `lazymsbuild check` reports coverage, stale projects and
   anything clangd would read instead; `lazymsbuild doctor` checks the whole path to clangd.
 - **The build runs on its own.** Its state is in `status.json`, so an editor can show it and
@@ -125,6 +127,8 @@ build, a configuration switch, Clean and Sync wait until it ends.
 | `lazymsbuild sync [--profile C\|P]` | Fill the database without building |
 | `lazymsbuild build [--target T] [--profile C\|P] [--rebuild\|--clean]` | Build without the TUI and update the database |
 | `lazymsbuild check [--profile C\|P]` | Is the database complete and current? |
+| `lazymsbuild switch <C\|P> [--force]` | Make the configuration active and point clangd at its database/index |
+| `lazymsbuild status [--all-solutions]` | Show every configuration's database state without switching |
 | `lazymsbuild doctor [--report]` | Is everything in place for clangd? (`--report` masks paths, for issues) |
 | `lazymsbuild path [--db\|--state\|--config]` | Where things are (editors call this instead of computing paths) |
 | `lazymsbuild completions <shell>` | Shell completion script (powershell, bash, zsh, fish, elvish) |
@@ -142,7 +146,7 @@ In the repository (repo-root mode, the default):
 |---|---|
 | `compile_commands.json` | The active configuration's database. `output.path` can move it, e.g. to `build/`: clangd finds it there too, clang-tidy then needs `-p build` |
 | `.clangd` | Written by `init` when missing; tells clangd to drop MSVC precompiled-header flags |
-| `.cache/clangd/` | clangd's index (clangd creates it) |
+| `%LOCALAPPDATA%\clangd\config.yaml` | A managed, repository-specific block points clangd at the active configuration's folder |
 
 `init` lists these in `.git/info/exclude`, which is local to your clone and changes no tracked
 file. A `compile_commands.json` or `.clangd` that is already tracked is never written.
@@ -157,7 +161,14 @@ Outside the repository:
 |---|---|
 | `%APPDATA%\lazymsbuild\config.toml` | Your settings (or `%XDG_CONFIG_HOME%\lazymsbuild`, or `%LAZYMSBUILD_CONFIG_DIR%`) |
 | `.lazymsbuild.toml` at the repository root | Settings shared with the team (optional, committed) |
-| `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\` | State: one database per configuration, `status.json`, `errors.txt`, logs. Safe to delete |
+| `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\profiles\<solution>-<hash>\<C>_<P>\` | One configuration's `compile_commands.json`, `meta.json` and clangd index. Safe to delete |
+| `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\` | Other state: `status.json`, `errors.txt`, logs. Safe to delete |
+
+With the default `[clangd] index = "per-configuration"`, `lazymsbuild init` and `switch` maintain a
+marked block in clangd's user `config.yaml`. Only that repository's `PathMatch` section is changed;
+other user settings are preserved. Restart clangd after switching so it opens the selected
+configuration's index. Set `[clangd] index = "shared"` to remove the managed block and use the
+published `compile_commands.json` with clangd's previous shared-index behaviour.
 
 ## How the database stays complete
 

@@ -31,6 +31,9 @@ extra_args = ["-p:TreatWarningsAsErrors=false"]
 [output]
 path = "compile_commands.json"
 
+[clangd]
+index = "per-configuration"
+
 [keys]
 build = ["b", "f7"]
 ```
@@ -84,6 +87,7 @@ build = ["b", "f7"]
 | Key | Type | Default | |
 |---|---|---|---|
 | `path` | path | | clangd.exe for `doctor`. Empty: `PATH`, Mason's (Neovim), Visual Studio's LLVM, the VS Code extension's |
+| `index` | string | `"per-configuration"` | `per-configuration` keeps a separate clangd background index for each configuration and updates clangd's user `config.yaml` when switching. `shared` uses the published database as before and removes lazymsbuild's managed block |
 
 ### `[logs]`
 

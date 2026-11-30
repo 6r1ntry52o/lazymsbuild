@@ -14,7 +14,8 @@ In repo-root mode (the default) VS Code needs only clangd: it finds `compile_com
    defines.
 
 clangd reads a changed `compile_commands.json` again the next time it needs a compile command (the
-next edit of an open file); *clangd: Restart language server* makes it read it at once.
+next edit of an open file). After `lazymsbuild switch "<Configuration|Platform>"`, run
+*clangd: Restart language server* so clangd opens that configuration's retained background index.
 
 ## 2. Building from VS Code
 
@@ -73,4 +74,6 @@ With `lazymsbuild init --mode external`, tell clangd where the database is, in
 { "clangd.arguments": ["--compile-commands-dir=C:\\Users\\you\\AppData\\Local\\lazymsbuild\\repo-1a2b3c4d\\active"] }
 ```
 
-and add the block `lazymsbuild init --mode external` prints to `%LOCALAPPDATA%\clangd\config.yaml`.
+With the default per-configuration index, `lazymsbuild init` writes the repository-specific
+block in `%LOCALAPPDATA%\clangd\config.yaml` itself. With `[clangd] index = "shared"`, add the
+block printed by `init` manually.

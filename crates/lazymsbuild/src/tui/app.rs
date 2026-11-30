@@ -454,16 +454,25 @@ impl App {
                         self.active = profile.clone();
                         self.delta = None;
                         match switched {
-                            Switched::Published(path) => {
+                            Switched::Published { path, clangd } => {
+                                if let Some(error) = &clangd.error {
+                                    self.notify(format!("cannot update clangd configuration: {error}"), true);
+                                }
                                 self.notify(format!("{profile}: published {}", self.ws.display_path(&path)), false)
                             }
-                            Switched::NoDatabase { sync_available: true } => {
+                            Switched::NoDatabase { sync_available: true, clangd } => {
+                                if let Some(error) = &clangd.error {
+                                    self.notify(format!("cannot update clangd configuration: {error}"), true);
+                                }
                                 self.popup = Some(Popup::Confirm {
                                     message: format!("{profile} has no database yet. Sync it now (no build needed)?"),
                                     action: Confirmed::Sync,
                                 })
                             }
-                            Switched::NoDatabase { sync_available: false } => {
+                            Switched::NoDatabase { sync_available: false, clangd } => {
+                                if let Some(error) = &clangd.error {
+                                    self.notify(format!("cannot update clangd configuration: {error}"), true);
+                                }
                                 self.popup = Some(Popup::Message {
                                     title: format!("{profile} has no database yet"),
                                     lines: vec![
@@ -475,7 +484,12 @@ impl App {
                                     ],
                                 })
                             }
-                            Switched::NotPublished { error, needs_force } => self.offer_overwrite(error, needs_force),
+                            Switched::NotPublished { error, needs_force, clangd } => {
+                                if let Some(error) = &clangd.error {
+                                    self.notify(format!("cannot update clangd configuration: {error}"), true);
+                                }
+                                self.offer_overwrite(error, needs_force)
+                            }
                         }
                         self.refresh_check();
                     }

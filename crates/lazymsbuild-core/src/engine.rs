@@ -26,7 +26,7 @@ use crate::status::{self, DbStatus, State, Status};
 use crate::store::{self, ApplyReport, LastBuild, ProfileDb, PublishError};
 use crate::text::CodePage;
 use crate::workspace::Workspace;
-use crate::{cmdline, time};
+use crate::{clangd, cmdline, time};
 
 /// What a running operation reports.
 #[derive(Clone, Debug)]
@@ -534,29 +534,69 @@ pub async fn sync(
 #[derive(Clone, Debug)]
 pub enum Switched {
     /// Its database was published.
-    Published(PathBuf),
+    Published { path: PathBuf, clangd: ClangdSync },
     /// It has no database yet: `sync` (when available) or a rebuild fills it.
-    NoDatabase { sync_available: bool },
+    NoDatabase { sync_available: bool, clangd: ClangdSync },
     /// Publishing was refused (see [`PublishError`]); the configuration is active anyway.
-    NotPublished { error: String, needs_force: bool },
+    NotPublished { error: String, needs_force: bool, clangd: ClangdSync },
+}
+
+/// The best-effort clangd user-configuration update made while switching.
+#[derive(Clone, Debug, Default)]
+pub struct ClangdSync {
+    pub path: Option<PathBuf>,
+    pub error: Option<String>,
+}
+
+impl From<Result<Option<PathBuf>>> for ClangdSync {
+    fn from(result: Result<Option<PathBuf>>) -> Self {
+        match result {
+            Ok(path) => Self { path, error: None },
+            Err(err) => Self { path: None, error: Some(format!("{err:#}")) },
+        }
+    }
+}
+
+/// Points clangd's per-repository configuration at `profile`, or removes the managed block in
+/// shared-index mode.
+pub fn sync_clangd_config(workspace: &Workspace, profile: &Profile) -> Result<Option<PathBuf>> {
+    let Some(file) = workspace.clangd_user_config() else { return Ok(None) };
+    use crate::config::{ClangdIndex, OutputMode};
+    match workspace.config.clangd.index {
+        ClangdIndex::PerConfiguration => {
+            clangd::set_managed_block(
+                &file,
+                &workspace.root,
+                &workspace.profile_dir(profile),
+                workspace.output_mode() == OutputMode::External,
+            )?;
+            Ok(Some(file))
+        }
+        ClangdIndex::Shared => {
+            clangd::remove_managed_block(&file, &workspace.root)?;
+            Ok(None)
+        }
+    }
 }
 
 /// Makes `profile` active and publishes its database.
 pub fn switch(workspace: &mut Workspace, profile: &Profile, force: bool) -> Result<Switched> {
     workspace.set_active_profile(profile)?;
+    let clangd = sync_clangd_config(workspace, profile).into();
     let db = ProfileDb::load(workspace, profile)?;
     if !db.exists {
         let sync_available = matches!(
             design_time::find(workspace.config.extractor.design_time.as_deref(), &workspace.root),
             design_time::Lookup::Found { .. }
         );
-        return Ok(Switched::NoDatabase { sync_available });
+        return Ok(Switched::NoDatabase { sync_available, clangd });
     }
     match store::publish(workspace, &db, force) {
-        Ok(path) => Ok(Switched::Published(path)),
+        Ok(path) => Ok(Switched::Published { path, clangd }),
         Err(err) => Ok(Switched::NotPublished {
             needs_force: matches!(err.downcast_ref::<PublishError>(), Some(PublishError::Foreign(_))),
             error: format!("{err:#}"),
+            clangd,
         }),
     }
 }

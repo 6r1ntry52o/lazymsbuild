@@ -59,7 +59,7 @@ pub struct LastBuild {
     pub warnings: u32,
 }
 
-/// `<Config>_<Platform>.meta.json`.
+/// `<Config>_<Platform>\meta.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Meta {
@@ -105,6 +105,7 @@ pub struct ProfileDb {
 
 impl ProfileDb {
     pub fn load(workspace: &Workspace, profile: &Profile) -> Result<ProfileDb> {
+        workspace.migrate_profile_files(profile)?;
         Self::load_from(
             workspace.profile_db_path(profile),
             workspace.profile_meta_path(profile),

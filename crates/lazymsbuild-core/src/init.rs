@@ -4,8 +4,8 @@
 //! - repo-root mode: writes `.clangd` when there is none (an existing one is never changed; what
 //!   it lacks is suggested), and keeps the generated files out of Git: in `.git/info/exclude` by
 //!   default, which changes no tracked file, or in `.gitignore` after asking.
-//! - external mode: writes nothing into the repository, and prints the block to add to clangd's
-//!   user configuration (lazymsbuild never edits that file).
+//! - external mode: writes nothing into the repository. With a shared clangd index, it prints
+//!   the user-configuration block to add manually.
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 
 use crate::config::{IgnoreMode, OutputMode};
 use crate::workspace::Workspace;
-use crate::{clangd, fsutil, git, paths};
+use crate::{clangd, engine, fsutil, git, paths};
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -41,17 +41,26 @@ pub fn run(workspace: &mut Workspace, options: &Options, confirm: &mut dyn FnMut
     }
     let mode = workspace.output_mode();
     report.mode = Some(mode);
+    let profile = workspace.active_profile()?;
+    match engine::sync_clangd_config(workspace, &profile) {
+        Ok(Some(file)) => report.done.push(format!("wrote {}", file.display())),
+        Ok(None) => {}
+        Err(err) => report.warnings.push(format!("cannot update clangd configuration: {err:#}")),
+    }
 
     if mode == OutputMode::External {
-        let block = clangd::user_config_block(&workspace.root);
-        let target = clangd::user_config_path()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "clangd's config.yaml".into());
         report.suggestions.push(format!(
             "clangd: pass --compile-commands-dir={} (`lazymsbuild path --db` prints it)",
             workspace.output_dir().display()
         ));
-        report.suggestions.push(format!("add to {target} (lazymsbuild does not edit it):\n{block}"));
+        if workspace.config.clangd.index == crate::config::ClangdIndex::Shared {
+            let block = clangd::user_config_block(&workspace.root);
+            let target = workspace
+                .clangd_user_config()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "clangd's config.yaml".into());
+            report.suggestions.push(format!("add to {target} (lazymsbuild does not edit it):\n{block}"));
+        }
         report.warnings.push(
             "in external mode only editors set up for it use the database; clang-tidy and other tools do not find it"
                 .into(),

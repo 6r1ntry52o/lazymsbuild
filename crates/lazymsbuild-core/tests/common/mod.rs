@@ -88,6 +88,7 @@ impl Sandbox {
             solution: Some(self.repo.join(solution)),
             state_root: Some(self.state.clone()),
             user_config_dir: Some(self.config.clone()),
+            clangd_user_config: Some(self.config.join("clangd").join("config.yaml")),
         })
         .unwrap()
     }

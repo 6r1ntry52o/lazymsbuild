@@ -55,6 +55,10 @@ pub enum Command {
     Build(BuildArgs),
     /// Check that the database is complete and current
     Check(ProfileArg),
+    /// Switch the active configuration and publish its database
+    Switch(SwitchArgs),
+    /// Show database status for every configuration without switching
+    Status(StatusArgs),
     /// Check everything clangd needs to use the database
     Doctor(DoctorArgs),
     /// Print where lazymsbuild keeps things
@@ -109,6 +113,24 @@ pub struct SyncArgs {
     /// Overwrite a compile_commands.json that lazymsbuild did not write
     #[arg(long)]
     pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SwitchArgs {
+    /// The configuration, as Configuration|Platform
+    #[arg(value_name = "CONFIG|PLATFORM")]
+    pub profile: String,
+
+    /// Overwrite a compile_commands.json that lazymsbuild did not write
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct StatusArgs {
+    /// Show every solution in the repository
+    #[arg(long)]
+    pub all_solutions: bool,
 }
 
 #[derive(Debug, Args)]

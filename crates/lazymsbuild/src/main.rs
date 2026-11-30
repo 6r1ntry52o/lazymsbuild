@@ -27,6 +27,8 @@ fn main() {
             Some(Command::Sync(args)) => commands::sync(global, args).await,
             Some(Command::Build(args)) => commands::build(global, args).await,
             Some(Command::Check(args)) => commands::check(global, args),
+            Some(Command::Switch(args)) => commands::switch(global, args),
+            Some(Command::Status(args)) => commands::status(global, args),
             Some(Command::Doctor(args)) => commands::doctor(global, args),
             Some(Command::Path(args)) => commands::path(global, args),
             Some(Command::Completions(args)) => commands::completions(args),

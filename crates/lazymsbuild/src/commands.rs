@@ -8,7 +8,7 @@ use lazymsbuild_core::check::{self, IgnoreState, SyncState};
 use lazymsbuild_core::config::{self, IgnoreMode, OutputMode};
 use lazymsbuild_core::diag::{Diagnostic, Severity};
 use lazymsbuild_core::doctor::{self, Level};
-use lazymsbuild_core::engine::{self, BuildRequest, Event, Outcome};
+use lazymsbuild_core::engine::{self, BuildRequest, ClangdSync, Event, Outcome, Switched};
 use lazymsbuild_core::msbuild::Verb;
 use lazymsbuild_core::solution::Profile;
 use lazymsbuild_core::status::State;
@@ -19,7 +19,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::cli::{
-    BuildArgs, CompletionsArgs, DoctorArgs, Global, IgnoreArg, InitArgs, ModeArg, PathArgs, ProfileArg, SyncArgs,
+    BuildArgs, CompletionsArgs, DoctorArgs, Global, IgnoreArg, InitArgs, ModeArg, PathArgs, ProfileArg, StatusArgs,
+    SwitchArgs, SyncArgs,
 };
 use crate::style::{self, say};
 
@@ -42,15 +43,20 @@ pub fn solution_choice(global: &Global) -> Result<Option<SolutionChoice>> {
 
 /// Opens `solution`, or the one found from the start directory.
 pub fn open_solution(global: &Global, solution: Option<std::path::PathBuf>) -> Result<Workspace> {
-    let start = start_dir(global)?;
     let named = solution.is_some();
-    let mut workspace = Workspace::open(&OpenOptions { start, solution, ..Default::default() })?;
-    for warning in &workspace.warnings {
-        eprintln!("{} {warning}", style::yellow("warning:"));
-    }
-    // A solution chosen by name is the one later commands, and editors, find by default.
+    let mut workspace = open_named_workspace(global, solution.unwrap_or_default())?;
     if named && let Err(err) = workspace.remember_solution() {
         eprintln!("{} {err:#}", style::yellow("warning:"));
+    }
+    Ok(workspace)
+}
+
+fn open_named_workspace(global: &Global, solution: std::path::PathBuf) -> Result<Workspace> {
+    let start = start_dir(global)?;
+    let solution = (!solution.as_os_str().is_empty()).then_some(solution);
+    let workspace = Workspace::open(&OpenOptions { start, solution, ..Default::default() })?;
+    for warning in &workspace.warnings {
+        eprintln!("{} {warning}", style::yellow("warning:"));
     }
     Ok(workspace)
 }
@@ -318,6 +324,131 @@ pub async fn build(global: &Global, args: &BuildArgs) -> Result<i32> {
         print_summary(&request.verb.to_string(), &workspace, &outcome, clock.elapsed());
     }
     Ok(exit_code(&outcome))
+}
+
+// --- switch and status -----------------------------------------------------------------------
+
+fn clangd_index(workspace: &Workspace) -> &'static str {
+    use lazymsbuild_core::config::ClangdIndex;
+    match workspace.config.clangd.index {
+        ClangdIndex::PerConfiguration => "per-configuration",
+        ClangdIndex::Shared => "shared",
+    }
+}
+
+pub fn switch(global: &Global, args: &SwitchArgs) -> Result<i32> {
+    let mut workspace = open_workspace(global)?;
+    let profile = resolve_profile(&workspace, &args.profile)?;
+    let result = engine::switch(&mut workspace, &profile, args.force)?;
+    let (published, clangd, refused) = match &result {
+        Switched::Published { path, clangd } => (Some(path.clone()), clangd, false),
+        Switched::NoDatabase { clangd, .. } => (None, clangd, false),
+        Switched::NotPublished { clangd, .. } => (None, clangd, true),
+    };
+    if global.json {
+        print_json(&json!({
+            "solution": workspace.solution.path,
+            "profile": profile.to_string(),
+            "database": workspace.profile_db_path(&profile),
+            "database_exists": workspace.profile_db_path(&profile).is_file(),
+            "published": published,
+            "clangd_config": clangd.path,
+            "clangd_config_error": clangd.error,
+            "index": clangd_index(&workspace),
+            "restart_clangd": true,
+        }));
+    } else {
+        say!("{} switched to {profile}", style::green("✔"));
+        match &result {
+            Switched::Published { path, .. } => say!("  published {}", workspace.display_path(path)),
+            Switched::NoDatabase { sync_available, .. } => {
+                let next = if *sync_available {
+                    "`lazymsbuild sync` (or rebuild) fills it"
+                } else {
+                    "rebuild the solution to fill it"
+                };
+                say!("  {} database is not present yet: {next}", style::yellow("⚠"));
+            }
+            Switched::NotPublished { error, needs_force, .. } => {
+                say!("  {} {error}", style::red("✘"));
+                if *needs_force {
+                    say!("  {}", style::dim("pass --force to overwrite the foreign file"));
+                }
+            }
+        }
+        print_clangd_switch_result(clangd);
+        say!("  restart clangd to use the {profile} index");
+    }
+    Ok(if refused { 1 } else { 0 })
+}
+
+fn print_clangd_switch_result(clangd: &ClangdSync) {
+    match (&clangd.path, &clangd.error) {
+        (_, Some(error)) => say!("  {} cannot update clangd configuration: {error}", style::yellow("⚠")),
+        (Some(path), None) => say!("  wrote {}", path.display()),
+        (None, None) => say!("  removed lazymsbuild's clangd managed block (shared index)"),
+    }
+}
+
+pub fn status(global: &Global, args: &StatusArgs) -> Result<i32> {
+    let workspace = open_workspace(global)?;
+    let mut solutions = if args.all_solutions {
+        lazymsbuild_core::solution::find_in_repository(&workspace.root)
+    } else {
+        vec![workspace.solution.path.clone()]
+    };
+    solutions.sort();
+    let mut values = Vec::new();
+    for solution in solutions {
+        let current = if lazymsbuild_core::paths::same(&solution, &workspace.solution.path) {
+            workspace.clone()
+        } else {
+            open_named_workspace(global, solution.clone())?
+        };
+        let active = current.active_profile().ok();
+        let active_text = active.as_ref().map(ToString::to_string);
+        let mut profiles = Vec::new();
+        for profile in &current.solution.profiles {
+            let report = check::run(&current, profile)?;
+            profiles.push(json!({
+                "profile": profile.to_string(),
+                "active": active.as_ref().is_some_and(|p| p == profile),
+                "database_exists": report.database_exists,
+                "entries": report.entries,
+                "coverage": {"covered": report.coverage.covered, "total": report.coverage.total},
+                "stale": report.stale.len(),
+                "updated_at": report.updated_at,
+                "folder": current.profile_dir(profile),
+            }));
+        }
+        if !global.json {
+            say!("{} (active: {})", current.solution.path.display(), active_text.as_deref().unwrap_or("-"));
+            say!("PROFILE  ACTIVE  DB  ENTRIES  COVERAGE  STALE  UPDATED  FOLDER");
+            for profile in &profiles {
+                say!(
+                    "{}  {}  {}  {}  {}/{}  {}  {}  {}",
+                    profile["profile"].as_str().unwrap_or_default(),
+                    if profile["active"] == true { "*" } else { " " },
+                    if profile["database_exists"] == true { "yes" } else { "no" },
+                    profile["entries"],
+                    profile["coverage"]["covered"],
+                    profile["coverage"]["total"],
+                    profile["stale"],
+                    profile["updated_at"].as_str().unwrap_or("-"),
+                    profile["folder"].as_str().unwrap_or_default(),
+                );
+            }
+        }
+        values.push(json!({
+            "path": current.solution.path,
+            "active_profile": active_text,
+            "profiles": profiles,
+        }));
+    }
+    if global.json {
+        print_json(&json!({"solutions": values}));
+    }
+    Ok(0)
 }
 
 // --- check ------------------------------------------------------------------------------------

@@ -88,7 +88,12 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "path": { "description": "clangd.exe for doctor. Empty: searched for.", "type": "string" }
+        "path": { "description": "clangd.exe for doctor. Empty: searched for.", "type": "string" },
+        "index": {
+          "description": "Keep one clangd background index per configuration, or use the old shared output database.",
+          "enum": ["per-configuration", "shared"],
+          "default": "per-configuration"
+        }
       }
     },
     "logs": {

@@ -64,6 +64,7 @@ fn without_a_solution_the_tools_are_still_checked() {
         solution: None,
         state_root: Some(sb.state.clone()),
         user_config_dir: Some(sb.config.clone()),
+        clangd_user_config: Some(sb.config.join("clangd").join("config.yaml")),
     })
     .err()
     .expect("two solutions");

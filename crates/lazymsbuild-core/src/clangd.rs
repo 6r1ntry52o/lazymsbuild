@@ -96,9 +96,101 @@ pub fn suggestion(missing: &[&str]) -> String {
 
 /// For external mode: the block to add to clangd's user configuration
 /// (`%LOCALAPPDATA%\clangd\config.yaml`), limited to this repository with `If: PathMatch`.
+fn slash(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 pub fn user_config_block(root: &Path) -> String {
-    let pattern = regex::escape(&root.to_string_lossy().replace('\\', "/"));
-    format!("---\nIf:\n  PathMatch: {pattern}/.*\nCompileFlags:\n  Remove: [{}]\n", REQUIRED_REMOVE.join(", "))
+    user_config_block_for(root, None, true)
+}
+
+fn user_config_block_for(root: &Path, dir: Option<&Path>, external: bool) -> String {
+    let root = slash(root);
+    let pattern = regex::escape(&root);
+    let mut block = format!(
+        "# >>> lazymsbuild {root} (managed by lazymsbuild)\n---\nIf:\n  PathMatch: {pattern}/.*\nCompileFlags:\n"
+    );
+    if let Some(dir) = dir {
+        block.push_str(&format!("  CompilationDatabase: {}\n", slash(dir)));
+    }
+    if external {
+        block.push_str(&format!("  Remove: [{}]\n", REQUIRED_REMOVE.join(", ")));
+    }
+    block.push_str("---\n");
+    block.push_str(&format!("# <<< lazymsbuild {root}\n"));
+    block
+}
+
+fn marker_root<'a>(line: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
+    line.strip_prefix(prefix)?.strip_suffix(suffix)
+}
+
+fn managed_range(text: &str, root: &Path) -> Option<(usize, usize)> {
+    let wanted = slash(root);
+    let mut offset = 0;
+    let mut start = None;
+    for line_with_end in text.split_inclusive('\n') {
+        let line = line_with_end.strip_suffix('\n').unwrap_or(line_with_end).trim_end_matches('\r');
+        if let Some(found) = marker_root(line, "# >>> lazymsbuild ", " (managed by lazymsbuild)") {
+            if found.eq_ignore_ascii_case(&wanted) {
+                start = Some(offset);
+            }
+        } else if let Some(found) = marker_root(line, "# <<< lazymsbuild ", "")
+            && found.eq_ignore_ascii_case(&wanted)
+            && let Some(begin) = start
+        {
+            return Some((begin, offset + line_with_end.len()));
+        }
+        offset += line_with_end.len();
+    }
+    None
+}
+
+/// Adds or replaces the repository-specific clangd user configuration block.
+pub fn set_managed_block(file: &Path, root: &Path, dir: &Path, external: bool) -> Result<bool> {
+    let old = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err).with_context(|| format!("cannot read {}", file.display())),
+    };
+    let block = user_config_block_for(root, Some(dir), external);
+    let new = if let Some((start, end)) = managed_range(&old, root) {
+        if old[start..end] == block {
+            return Ok(false);
+        }
+        format!("{}{}{}", &old[..start], block, &old[end..])
+    } else {
+        let separator = if !old.is_empty() && !old.ends_with('\n') { "\n" } else { "" };
+        format!("{old}{separator}{block}")
+    };
+    fsutil::write_atomic(file, new.as_bytes()).with_context(|| format!("cannot write {}", file.display()))?;
+    Ok(true)
+}
+
+/// Removes this repository's clangd user configuration block.
+pub fn remove_managed_block(file: &Path, root: &Path) -> Result<bool> {
+    let old = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err).with_context(|| format!("cannot read {}", file.display())),
+    };
+    let Some((start, end)) = managed_range(&old, root) else { return Ok(false) };
+    let new = format!("{}{}", &old[..start], &old[end..]);
+    fsutil::write_atomic(file, new.as_bytes()).with_context(|| format!("cannot write {}", file.display()))?;
+    Ok(true)
+}
+
+/// The compilation database directory in this repository's managed block.
+pub fn managed_block_dir(file: &Path, root: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let (start, end) = managed_range(&text, root)?;
+    text[start..end].lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("CompilationDatabase:")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    })
 }
 
 /// clangd's user configuration file.
@@ -309,5 +401,55 @@ mod tests {
         let block = user_config_block(Path::new(r"C:\work\repo"));
         assert!(block.contains(r"PathMatch: C:/work/repo/.*"), "{block}");
         assert!(block.contains("Remove: [/Yu*, /Yc*, /Fp*]"));
+    }
+
+    #[test]
+    fn managed_block_creates_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("clangd").join("config.yaml");
+        assert!(set_managed_block(&file, Path::new(r"C:\work\repo"), Path::new(r"C:\state\Debug_x64"), false).unwrap());
+        assert_eq!(managed_block_dir(&file, Path::new(r"C:\work\repo")).unwrap(), Path::new(r"C:\state\Debug_x64"));
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("Remove:"));
+    }
+
+    #[test]
+    fn managed_block_replaces_only_its_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.yaml");
+        let root = Path::new(r"C:\work\repo");
+        set_managed_block(&file, root, Path::new("old"), true).unwrap();
+        let block = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, format!("before\n{block}after")).unwrap();
+        set_managed_block(&file, root, Path::new("new"), true).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with("before\n"));
+        assert!(text.ends_with("after"));
+        assert!(!text.contains("CompilationDatabase: old"));
+        assert!(!set_managed_block(&file, root, Path::new("new"), true).unwrap());
+    }
+
+    #[test]
+    fn managed_blocks_are_per_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.yaml");
+        let one = Path::new(r"C:\work\one");
+        let two = Path::new(r"C:\work\two");
+        set_managed_block(&file, one, Path::new("one-old"), false).unwrap();
+        set_managed_block(&file, two, Path::new("two"), false).unwrap();
+        set_managed_block(&file, one, Path::new("one-new"), false).unwrap();
+        assert_eq!(managed_block_dir(&file, two), Some(PathBuf::from("two")));
+        assert!(remove_managed_block(&file, one).unwrap());
+        assert_eq!(managed_block_dir(&file, one), None);
+        assert_eq!(managed_block_dir(&file, two), Some(PathBuf::from("two")));
+    }
+
+    #[test]
+    fn managed_root_matching_is_case_insensitive() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.yaml");
+        set_managed_block(&file, Path::new(r"C:\Work\Repo"), Path::new("first"), false).unwrap();
+        assert!(set_managed_block(&file, Path::new(r"c:\work\repo"), Path::new("second"), false).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap().matches("# >>> lazymsbuild").count(), 1);
+        assert_eq!(managed_block_dir(&file, Path::new(r"C:\WORK\REPO")), Some(PathBuf::from("second")));
     }
 }

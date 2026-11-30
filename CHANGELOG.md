@@ -9,6 +9,20 @@ events) carry a `format_version` and follow the same rules.
 
 ## [Unreleased]
 
+### Added
+
+- Per-configuration compilation database directories and retained clangd background indexes.
+- `lazymsbuild switch` and `lazymsbuild status`, with `--all-solutions` status and JSON output.
+- Managed repository-specific clangd user configuration blocks for `[clangd] index =
+  "per-configuration"` (the default).
+
+### Changed
+
+- Profile databases and metadata now live under a directory for each configuration; existing flat
+  state files are renamed in place.
+- `doctor` checks that clangd's managed block points at the active configuration. Set `[clangd]
+  index = "shared"` to retain the previous published-database index behaviour.
+
 ## [0.1.2] - 2026-11-01
 
 ### Added
