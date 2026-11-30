@@ -11,6 +11,8 @@ use lazymsbuild_core::solution::Profile;
 use lazymsbuild_core::workspace::{OpenOptions, SolutionChoice, Workspace};
 use tokio_util::sync::CancellationToken;
 
+use crate::i18n::{self, Key, Lang, Settings};
+
 pub const LOG_LIMIT: usize = 5_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,22 +26,156 @@ pub enum Operation {
 }
 
 impl Operation {
-    pub fn label(self) -> &'static str {
+    pub fn key(self) -> Key {
         match self {
-            Self::Build => "Build",
-            Self::Rebuild => "Rebuild",
-            Self::Clean => "Clean",
-            Self::Sync => "Sync",
-            Self::Refresh => "Refresh",
-            Self::Switch => "Switch",
+            Self::Build => Key::Build,
+            Self::Rebuild => Key::Rebuild,
+            Self::Clean => Key::Clean,
+            Self::Sync => Key::Sync,
+            Self::Refresh => Key::Refresh,
+            Self::Switch => Key::Switch,
         }
     }
+
+    pub fn tooltip(self) -> Key {
+        match self {
+            Self::Build => Key::BuildTip,
+            Self::Rebuild => Key::RebuildTip,
+            Self::Clean => Key::CleanTip,
+            Self::Sync => Key::SyncTip,
+            Self::Refresh => Key::RefreshTip,
+            Self::Switch => Key::SwitchTip,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum UiStatus {
+    Guidance,
+    Running(Operation),
+    Refreshed,
+    RefreshFailed(String),
+    CannotSwitch {
+        profile: String,
+        error: String,
+    },
+    Published(PathBuf),
+    SwitchPublished {
+        path: PathBuf,
+        clangd_error: Option<String>,
+    },
+    NoDatabase {
+        profile: String,
+        sync_available: bool,
+        clangd_error: Option<String>,
+    },
+    SwitchCore {
+        profile: String,
+        message: String,
+        clangd_error: Option<String>,
+    },
+    OperationFailed {
+        operation: Operation,
+        error: String,
+    },
+    OperationResult {
+        operation: Operation,
+        state: String,
+        errors: usize,
+        warnings: usize,
+        publish_error: Option<String>,
+    },
+    Raw(String),
+    CannotOpen {
+        file: String,
+        error: String,
+    },
+    SettingsSaveFailed(String),
+}
+
+impl UiStatus {
+    pub fn render(&self, lang: Lang) -> String {
+        match self {
+            Self::Guidance => i18n::t(lang, Key::StatusGuidance).to_owned(),
+            Self::Running(operation) => format!("{}…", i18n::t(lang, operation.key())),
+            Self::Refreshed => i18n::t(lang, Key::StatusRefreshed).to_owned(),
+            Self::RefreshFailed(error) => i18n::tf(lang, Key::RefreshFailed, &[("e", error)]),
+            Self::CannotSwitch { profile, error } => i18n::tf(lang, Key::CannotSwitch, &[("p", profile), ("e", error)]),
+            Self::Published(path) => i18n::tf(lang, Key::Published, &[("path", &path.display().to_string())]),
+            Self::SwitchPublished { path, clangd_error } => render_switch(
+                lang,
+                i18n::tf(lang, Key::Published, &[("path", &path.display().to_string())]),
+                clangd_error.as_deref(),
+            ),
+            Self::NoDatabase { profile, sync_available, clangd_error } => render_switch(
+                lang,
+                i18n::tf(
+                    lang,
+                    if *sync_available { Key::NoDatabaseSync } else { Key::NoDatabaseRebuild },
+                    &[("p", profile)],
+                ),
+                clangd_error.as_deref(),
+            ),
+            Self::SwitchCore { profile, message, clangd_error } => {
+                render_switch(lang, format!("{profile}: {message}"), clangd_error.as_deref())
+            }
+            Self::OperationFailed { operation, error } => {
+                i18n::tf(lang, Key::OperationFailed, &[("op", i18n::t(lang, operation.key())), ("e", error)])
+            }
+            Self::OperationResult { operation, state, errors, warnings, publish_error } => {
+                let mut text = i18n::tf(
+                    lang,
+                    Key::OperationResult,
+                    &[
+                        ("op", i18n::t(lang, operation.key())),
+                        ("state", state),
+                        ("n", &errors.to_string()),
+                        ("m", &warnings.to_string()),
+                    ],
+                );
+                if let Some(error) = publish_error {
+                    text.push_str(" — ");
+                    text.push_str(error);
+                }
+                text
+            }
+            Self::Raw(text) => text.clone(),
+            Self::CannotOpen { file, error } => i18n::tf(lang, Key::CannotOpen, &[("file", file), ("e", error)]),
+            Self::SettingsSaveFailed(error) => i18n::tf(lang, Key::SettingsSaveFailed, &[("e", error)]),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum UiLog {
+    Raw(String),
+    Path(PathBuf),
+}
+
+impl UiLog {
+    pub fn render(&self, lang: Lang) -> String {
+        match self {
+            Self::Raw(text) => text.clone(),
+            Self::Path(path) => i18n::tf(lang, Key::LogPath, &[("path", &path.display().to_string())]),
+        }
+    }
+}
+
+fn render_switch(lang: Lang, message: String, clangd_error: Option<&str>) -> String {
+    let mut status = message;
+    if let Some(error) = clangd_error {
+        status.push_str("; ");
+        status.push_str(&i18n::tf(lang, Key::ClangdUpdateFailed, &[("e", error)]));
+    }
+    status.push_str("; ");
+    status.push_str(i18n::t(lang, Key::RestartClangd));
+    status
 }
 
 pub enum UiEvent {
     Operation(Event),
     Finished { operation: Operation, workspace: Workspace, result: Box<Result<Outcome>> },
-    Checked { workspace: Workspace, result: Result<Vec<ProfileStatus>> },
+    Checked { workspace: Workspace, result: Result<Vec<ProfileStatus>>, report_status: bool },
     Switched { workspace: Workspace, profile: Profile, result: Result<Switched> },
     Published { workspace: Workspace, result: Result<PathBuf> },
 }
@@ -60,9 +196,12 @@ pub struct Model {
     pub profiles: Vec<Profile>,
     pub profile_statuses: Vec<ProfileStatus>,
     pub running: Option<Running>,
-    pub logs: Vec<String>,
+    pub logs: Vec<UiLog>,
     pub diagnostics: Vec<Diagnostic>,
-    pub status: String,
+    pub status: UiStatus,
+    pub lang: Lang,
+    pub seen_help: bool,
+    pub settings_path: Option<PathBuf>,
     pub auto_follow: bool,
     pub follow_generation: u64,
     pub confirmation: Option<PendingConfirm>,
@@ -90,6 +229,22 @@ impl Model {
             Err(error) => (None, None, Some(format!("{error:#}"))),
         };
         let selected_solution = chooser.as_ref().map(|choice| choice.preselected).unwrap_or(0);
+        #[cfg(not(test))]
+        let (settings, settings_path, settings_error) = {
+            let system_lang = i18n::system_lang();
+            let path = i18n::settings_path();
+            let settings = path
+                .as_deref()
+                .map(|path| i18n::load_settings(path, system_lang))
+                .unwrap_or(Settings { lang: system_lang, seen_help: false });
+            let error = path
+                .as_deref()
+                .filter(|path| !path.exists())
+                .and_then(|path| i18n::save_settings(path, settings).err().map(|error| format!("{error:#}")));
+            (settings, path, error)
+        };
+        #[cfg(test)]
+        let (settings, settings_path, settings_error) = (Settings::default(), None, None);
         let mut model = Self {
             options,
             chooser,
@@ -102,7 +257,10 @@ impl Model {
             running: None,
             logs: Vec::new(),
             diagnostics: Vec::new(),
-            status: "Ready".into(),
+            status: settings_error.map_or(UiStatus::Guidance, UiStatus::SettingsSaveFailed),
+            lang: settings.lang,
+            seen_help: settings.seen_help,
+            settings_path,
             auto_follow: true,
             follow_generation: 0,
             confirmation: None,
@@ -112,6 +270,26 @@ impl Model {
         };
         model.workspace_opened();
         model
+    }
+
+    pub fn set_lang(&mut self, lang: Lang) {
+        self.lang = lang;
+        self.save_settings();
+    }
+
+    pub fn mark_help_seen(&mut self) {
+        if !self.seen_help {
+            self.seen_help = true;
+            self.save_settings();
+        }
+    }
+
+    fn save_settings(&mut self) {
+        if let Some(path) = &self.settings_path
+            && let Err(error) = i18n::save_settings(path, Settings { lang: self.lang, seen_help: self.seen_help })
+        {
+            self.status = UiStatus::SettingsSaveFailed(format!("{error:#}"));
+        }
     }
 
     #[cfg(not(test))]
@@ -152,7 +330,7 @@ impl Model {
     fn workspace_opened(&mut self) {
         self.take_profiles();
         if !self.is_running() {
-            self.refresh();
+            self.refresh(false);
         }
     }
 
@@ -176,6 +354,7 @@ impl Model {
         let token = CancellationToken::new();
         self.running =
             Some(Running { operation: Operation::Switch, started: Instant::now(), cancelling: false, cancel: token });
+        self.status = UiStatus::Running(Operation::Switch);
         thread::spawn(move || {
             let result = engine::switch(&mut workspace, &profile, force);
             let _ = tx.send(UiEvent::Switched { workspace, profile, result });
@@ -190,7 +369,7 @@ impl Model {
             return;
         }
         if operation == Operation::Refresh {
-            self.refresh();
+            self.refresh(true);
             return;
         }
         if operation == Operation::Clean {
@@ -211,7 +390,7 @@ impl Model {
         let task_cancel = cancel.clone();
         self.logs.clear();
         self.diagnostics.clear();
-        self.status = format!("{}…", operation.label());
+        self.status = UiStatus::Running(operation);
         self.running = Some(Running { operation, started: Instant::now(), cancelling: false, cancel });
         thread::spawn(move || {
             while let Some(event) = events_rx.blocking_recv() {
@@ -255,7 +434,7 @@ impl Model {
         });
     }
 
-    pub fn refresh(&mut self) {
+    fn refresh(&mut self, report_status: bool) {
         let Some(workspace) = self.workspace.take() else { return };
         let tx = self.tx.clone();
         let repaint = self.repaint.clone();
@@ -265,9 +444,12 @@ impl Model {
             cancelling: false,
             cancel: CancellationToken::new(),
         });
+        if report_status {
+            self.status = UiStatus::Running(Operation::Refresh);
+        }
         thread::spawn(move || {
             let result = engine::profile_statuses(&workspace);
-            let _ = tx.send(UiEvent::Checked { workspace, result });
+            let _ = tx.send(UiEvent::Checked { workspace, result, report_status });
             if let Some(context) = repaint {
                 context.request_repaint();
             }
@@ -332,8 +514,15 @@ impl Model {
                     self.diagnostics.push(diagnostic);
                 }
                 Event::Status(status) => {
-                    self.status =
-                        format!("{:?}: {} error(s), {} warning(s)", status.state, status.errors, status.warnings);
+                    if let Some(operation) = self.running.as_ref().map(|running| running.operation) {
+                        self.status = UiStatus::OperationResult {
+                            operation,
+                            state: format!("{:?}", status.state),
+                            errors: status.errors as usize,
+                            warnings: status.warnings as usize,
+                            publish_error: None,
+                        };
+                    }
                 }
             },
             UiEvent::Finished { operation, workspace, result } => {
@@ -341,19 +530,27 @@ impl Model {
                 self.running = None;
                 match *result {
                     Ok(outcome) => self.finish_operation(operation, outcome),
-                    Err(error) => self.status = format!("{} failed: {error:#}", operation.label()),
+                    Err(error) => {
+                        self.status = UiStatus::OperationFailed { operation, error: format!("{error:#}") };
+                    }
                 }
                 self.workspace_opened();
             }
-            UiEvent::Checked { workspace, result } => {
+            UiEvent::Checked { workspace, result, report_status } => {
                 self.workspace = Some(workspace);
                 self.running = None;
                 match result {
                     Ok(statuses) => {
                         self.profile_statuses = statuses;
-                        self.status = "Status refreshed".into();
+                        if report_status {
+                            self.status = UiStatus::Refreshed;
+                        }
                     }
-                    Err(error) => self.status = format!("Refresh failed: {error:#}"),
+                    Err(error) => {
+                        if report_status {
+                            self.status = UiStatus::RefreshFailed(format!("{error:#}"));
+                        }
+                    }
                 }
                 self.take_profiles();
             }
@@ -362,39 +559,41 @@ impl Model {
                 self.running = None;
                 match result {
                     Ok(Switched::Published { path, clangd }) => {
-                        self.status = Self::format_switch_status(
-                            &profile,
-                            format!("published {}", path.display()),
-                            clangd.error.as_deref(),
-                        );
+                        self.status = UiStatus::SwitchPublished { path, clangd_error: clangd.error };
                         self.active_profile = Some(profile.clone());
                     }
                     Ok(Switched::NoDatabase { sync_available, clangd }) => {
-                        let message = if sync_available {
-                            format!("{profile} has no database; run Sync")
-                        } else {
-                            format!("{profile} has no database; Rebuild to create it")
+                        self.status = UiStatus::NoDatabase {
+                            profile: profile.to_string(),
+                            sync_available,
+                            clangd_error: clangd.error,
                         };
-                        self.status = Self::format_switch_status(&profile, message, clangd.error.as_deref());
                         self.active_profile = Some(profile);
                     }
                     Ok(Switched::NotPublished { error, needs_force, clangd }) => {
-                        self.status = Self::format_switch_status(&profile, error, clangd.error.as_deref());
+                        self.status = UiStatus::SwitchCore {
+                            profile: profile.to_string(),
+                            message: error,
+                            clangd_error: clangd.error,
+                        };
                         self.active_profile = Some(profile.clone());
                         if needs_force {
                             self.confirmation =
                                 Some(PendingConfirm::Overwrite { operation: None, profile: Some(profile) });
                         }
                     }
-                    Err(error) => self.status = format!("Cannot switch to {profile}: {error:#}"),
+                    Err(error) => {
+                        self.status =
+                            UiStatus::CannotSwitch { profile: profile.to_string(), error: format!("{error:#}") }
+                    }
                 }
                 self.workspace_opened();
             }
             UiEvent::Published { workspace, result } => {
                 self.workspace = Some(workspace);
                 match result {
-                    Ok(path) => self.status = format!("Published {}", path.display()),
-                    Err(error) => self.status = format!("{error:#}"),
+                    Ok(path) => self.status = UiStatus::Published(path),
+                    Err(error) => self.status = UiStatus::Raw(format!("{error:#}")),
                 }
                 self.confirmation = None;
                 self.workspace_opened();
@@ -404,35 +603,32 @@ impl Model {
 
     fn finish_operation(&mut self, operation: Operation, outcome: Outcome) {
         self.diagnostics = outcome.diagnostics.clone();
-        self.status = format!(
-            "{} {:?}: {} error(s), {} warning(s)",
-            operation.label(),
-            outcome.state,
-            outcome.errors(),
-            outcome.warnings()
-        );
-        if let Some(error) = outcome.publish_error {
-            self.status.push_str(&format!(" — {error}"));
-            if outcome.publish_needs_force {
-                self.confirmation = Some(PendingConfirm::Overwrite { operation: Some(operation), profile: None });
-            }
+        let publish_error = outcome.publish_error.clone();
+        self.status = UiStatus::OperationResult {
+            operation,
+            state: format!("{:?}", outcome.state),
+            errors: outcome.errors(),
+            warnings: outcome.warnings(),
+            publish_error,
+        };
+        if outcome.publish_error.is_some() && outcome.publish_needs_force {
+            self.confirmation = Some(PendingConfirm::Overwrite { operation: Some(operation), profile: None });
         }
         if let Some(log) = outcome.log {
-            self.push_log(format!("Log: {}", log.display()));
+            self.push_log_path(log);
         }
-    }
-
-    fn format_switch_status(profile: &Profile, message: String, clangd_error: Option<&str>) -> String {
-        let mut status = format!("{profile}: {message}");
-        if let Some(error) = clangd_error {
-            status.push_str(&format!("; cannot update clangd configuration: {error}"));
-        }
-        status.push_str("; Restart clangd to use this configuration's index");
-        status
     }
 
     pub fn push_log(&mut self, line: impl Into<String>) {
-        self.logs.push(line.into());
+        self.push_ui_log(UiLog::Raw(line.into()));
+    }
+
+    fn push_log_path(&mut self, path: PathBuf) {
+        self.push_ui_log(UiLog::Path(path));
+    }
+
+    fn push_ui_log(&mut self, line: UiLog) {
+        self.logs.push(line);
         if self.logs.len() > LOG_LIMIT {
             let excess = self.logs.len() - LOG_LIMIT;
             self.logs.drain(..excess);
@@ -505,7 +701,7 @@ mod tests {
             model.push_log(index.to_string());
         }
         assert_eq!(model.logs.len(), LOG_LIMIT);
-        assert_eq!(model.logs.first().unwrap(), "2");
+        assert_eq!(model.logs.first().unwrap().render(super::Lang::En), "2");
     }
 
     #[test]

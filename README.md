@@ -130,6 +130,8 @@ subprocess.Popen([exe, "-C", root])
 
 `-C` may name any folder in the repository: the GUI finds its root (and lists the solutions when
 there are several).
+Choose English or Japanese at the top right; the expanded **How to use** section explains the
+configuration, database, build, and clangd workflow.
 
 The GUI shows a table of every configuration's database (present, entries, coverage, stale
 projects, updated) and can switch configurations, Build, Rebuild, Clean, Sync, Refresh, follow the build log,

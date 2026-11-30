@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
+mod i18n;
 mod ui;
 
 use std::path::PathBuf;

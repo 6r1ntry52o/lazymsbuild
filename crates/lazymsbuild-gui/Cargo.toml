@@ -3,7 +3,8 @@ name = "lazymsbuild-gui"
 description = "A Windows GUI for lazymsbuild"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# eframe 0.37 needs Rust 1.95; the CLI and the library keep the workspace's 1.89.
+rust-version = "1.95"
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true

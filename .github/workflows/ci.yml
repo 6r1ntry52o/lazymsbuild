@@ -54,4 +54,5 @@ jobs:
         run: |
           rustup toolchain install 1.89 --profile minimal --no-self-update
           rustup default 1.89
-      - run: cargo check --workspace --locked
+      # The GUI (eframe) needs a newer Rust; its rust-version says so.
+      - run: cargo check -p lazymsbuild -p lazymsbuild-core --locked
