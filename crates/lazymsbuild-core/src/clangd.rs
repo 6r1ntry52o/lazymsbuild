@@ -94,12 +94,12 @@ pub fn suggestion(missing: &[&str]) -> String {
     format!("CompileFlags:\n  Remove: [{}]\n", missing.join(", "))
 }
 
-/// For external mode: the block to add to clangd's user configuration
-/// (`%LOCALAPPDATA%\clangd\config.yaml`), limited to this repository with `If: PathMatch`.
 fn slash(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// For external mode: the block to add to clangd's user configuration
+/// (`%LOCALAPPDATA%\clangd\config.yaml`), limited to this repository with `If: PathMatch`.
 pub fn user_config_block(root: &Path) -> String {
     user_config_block_for(root, None, true)
 }
