@@ -244,9 +244,15 @@ pub fn explain_failure(output: &str) -> Option<String> {
 /// Turns the extractor's entries into an [`Extraction`], assigning each entry to its project:
 /// the project that lists the source and lives in the entry's directory, otherwise any project
 /// that lists it, otherwise the project in that directory.
-pub fn extraction(entries: Vec<Entry>, solution: &Solution, projects: &HashMap<String, ProjectFile>) -> Extraction {
+pub fn extraction(
+    entries: Vec<Entry>,
+    solution: &Solution,
+    profile: &Profile,
+    projects: &HashMap<String, ProjectFile>,
+) -> Extraction {
     let mut out = Extraction::new(Method::DesignTime);
     let cpp: Vec<&crate::solution::Project> = solution.cpp_projects().collect();
+    let mut dropped = 0;
     for entry in entries {
         let key = entry.key();
         let directory = paths::key(Path::new(&entry.directory));
@@ -257,11 +263,19 @@ pub fn extraction(entries: Vec<Entry>, solution: &Solution, projects: &HashMap<S
             .find(|p| lists(p) && in_directory(p))
             .or_else(|| cpp.iter().find(|p| lists(p)))
             .or_else(|| cpp.iter().find(|p| in_directory(p)))
-            .map(|p| p.path.clone());
+            .copied();
+        if project.is_some_and(|p| !p.builds_in(profile)) {
+            dropped += 1;
+            continue;
+        }
+        let project = project.map(|p| p.path.clone());
         out.entries.push(Captured { entry, project });
     }
-    // The extractor evaluated every project, so every project's entries are complete and current.
-    out.complete_projects = cpp.iter().map(|p| p.path.clone()).collect();
+    if dropped > 0 {
+        out.warnings.push(format!("dropped {dropped} entries of projects the configuration does not build"));
+    }
+    // The extractor evaluated every project, but only built projects belong in this database.
+    out.complete_projects = cpp.iter().filter(|p| p.builds_in(profile)).map(|p| p.path.clone()).collect();
     out.current_projects = out.complete_projects.clone();
     out
 }
@@ -325,6 +339,77 @@ mod tests {
         let all = ConfigFile { all_configurations: true, ..file };
         let p = plan(sln, &debug, Some(&all), out);
         assert!(!p.args.contains(&"--config".to_string()));
+    }
+
+    fn assert_non_build_project_dropped(extension: &str, contents: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("Test.{extension}"));
+        std::fs::write(&path, contents).unwrap();
+        let solution = Solution::load(&path).unwrap();
+        let profile = Profile::new("Release", "x64");
+        let built_dir = solution.projects[0].dir().to_path_buf();
+        let skipped_dir = solution.projects[1].dir().to_path_buf();
+        let entry = |dir: PathBuf, name: &str| Entry {
+            directory: dir.display().to_string(),
+            file: dir.join(name).display().to_string(),
+            arguments: vec!["cl.exe".into(), name.into()],
+            output: None,
+        };
+        let entries = vec![
+            entry(built_dir.clone(), "built.cpp"),
+            entry(skipped_dir.clone(), "skipped.cpp"),
+            entry(dir.path().join("generated"), "generated.cpp"),
+        ];
+
+        let extraction = extraction(entries, &solution, &profile, &HashMap::new());
+
+        assert_eq!(extraction.entries.len(), 2);
+        assert!(extraction.entries.iter().any(|e| e.entry.file.ends_with("built.cpp")));
+        assert!(extraction.entries.iter().any(|e| e.entry.file.ends_with("generated.cpp")));
+        assert!(!extraction.entries.iter().any(|e| e.entry.file.ends_with("skipped.cpp")));
+        assert_eq!(extraction.complete_projects, [built_dir.join("Built.vcxproj")]);
+        assert_eq!(extraction.current_projects, extraction.complete_projects);
+        assert_eq!(extraction.warnings, ["dropped 1 entries of projects the configuration does not build"]);
+    }
+
+    #[test]
+    fn drops_entries_for_projects_without_sln_build() {
+        assert_non_build_project_dropped(
+            "sln",
+            r#"Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Built", "Built\Built.vcxproj", "{A1B2C3D4-0001-4000-8000-000000000001}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Skipped", "Skipped\Skipped.vcxproj", "{A1B2C3D4-0002-4000-8000-000000000002}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{A1B2C3D4-0001-4000-8000-000000000001}.Release|x64.ActiveCfg = Release|x64
+		{A1B2C3D4-0001-4000-8000-000000000001}.Release|x64.Build.0 = Release|x64
+		{A1B2C3D4-0002-4000-8000-000000000002}.Release|x64.ActiveCfg = Debug|x64
+	EndGlobalSection
+EndGlobal
+"#,
+        );
+    }
+
+    #[test]
+    fn drops_entries_for_projects_with_slnx_build_false() {
+        assert_non_build_project_dropped(
+            "slnx",
+            r#"<Solution>
+  <Configurations>
+    <BuildType Name="Release" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="Built/Built.vcxproj" />
+  <Project Path="Skipped/Skipped.vcxproj">
+    <Build Solution="Release|x64" Project="false" />
+  </Project>
+</Solution>"#,
+        );
     }
 
     #[test]

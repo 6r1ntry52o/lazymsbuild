@@ -24,6 +24,12 @@ events) carry a `format_version` and follow the same rules.
 - `doctor` checks that clangd's managed block points at the active configuration. Set `[clangd]
   index = "shared"` to retain the previous published-database index behaviour.
 
+### Fixed
+
+- `status --all-solutions` now reports every solution when the repository contains several.
+- Design-time databases now omit entries from projects that the selected solution configuration
+  does not build.
+
 ## [0.1.2] - 2026-11-01
 
 ### Added

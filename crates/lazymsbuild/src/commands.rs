@@ -391,20 +391,21 @@ fn print_clangd_switch_result(clangd: &ClangdSync) {
 }
 
 pub fn status(global: &Global, args: &StatusArgs) -> Result<i32> {
-    let workspace = open_workspace(global)?;
     let mut solutions = if args.all_solutions {
-        lazymsbuild_core::solution::find_in_repository(&workspace.root)
+        let start = start_dir(global)?;
+        let root = lazymsbuild_core::git::find_root(&start).unwrap_or(start);
+        lazymsbuild_core::solution::find_in_repository(&root)
     } else {
+        let workspace = open_workspace(global)?;
         vec![workspace.solution.path.clone()]
     };
+    if solutions.is_empty() {
+        bail!("no .sln or .slnx found in the repository");
+    }
     solutions.sort();
     let mut values = Vec::new();
     for solution in solutions {
-        let current = if lazymsbuild_core::paths::same(&solution, &workspace.solution.path) {
-            workspace.clone()
-        } else {
-            open_named_workspace(global, solution.clone())?
-        };
+        let current = open_named_workspace(global, solution)?;
         let active = current.active_profile().ok();
         let active_text = active.as_ref().map(ToString::to_string);
         let statuses = engine::profile_statuses(&current)?;

@@ -241,3 +241,26 @@ fn sync_fills_a_complete_database() {
     let (built, _) = build(&mut workspace, Verb::Rebuild, None);
     assert_eq!(built.check.unwrap().methods.get("build"), Some(&7));
 }
+
+#[test]
+fn sync_omits_projects_the_solution_configuration_does_not_build() {
+    require_msbuild!();
+    let sb = sandbox("basic", false);
+    let mut workspace = sb.workspace("Basic.sln");
+    if matches!(
+        lazymsbuild_core::extract::design_time::find(None, &workspace.root),
+        lazymsbuild_core::extract::design_time::Lookup::Missing(_)
+    ) {
+        eprintln!("skipped: msbuild-extractor-sample not installed");
+        return;
+    }
+    let profile = workspace.solution.find_profile("Release|x64").unwrap().clone();
+    workspace.set_active_profile(&profile).unwrap();
+
+    let outcome = common::sync(&mut workspace);
+
+    assert_eq!(outcome.state, State::Succeeded, "{:?}", outcome.notes);
+    assert!(outcome.notes.iter().any(|note| note.starts_with("dropped ")));
+    let entries = compdb::read(&workspace.profile_db_path(&profile)).unwrap();
+    assert!(!entries.iter().any(|entry| entry.file.ends_with(r"src\Util\util.c")));
+}

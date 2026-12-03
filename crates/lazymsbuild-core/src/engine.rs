@@ -544,7 +544,8 @@ pub async fn sync(
         match design_time::read_output(&output) {
             Ok(entries) => {
                 let (projects, _) = check::load_projects(workspace);
-                let x = design_time::extraction(entries, &workspace.solution, &projects);
+                let x = design_time::extraction(entries, &workspace.solution, &profile, &projects);
+                outcome.notes.extend(x.warnings.iter().cloned());
                 apply_and_publish(workspace, &profile, &x, true, &started_at, None, force, &mut outcome)
             }
             Err(err) => {
