@@ -195,6 +195,9 @@ pub fn managed_block_dir(file: &Path, root: &Path) -> Option<PathBuf> {
 
 /// clangd's user configuration file.
 pub fn user_config_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("LAZYMSBUILD_CLANGD_CONFIG").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
     dirs::data_local_dir().map(|d| d.join("clangd").join("config.yaml"))
 }
 

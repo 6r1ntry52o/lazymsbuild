@@ -136,6 +136,7 @@ Each TUI action takes a key or a list of keys, which replace its defaults. Keys 
 | `LAZYMSBUILD_CONFIG_DIR` | The user configuration directory |
 | `XDG_CONFIG_HOME` | Then `%XDG_CONFIG_HOME%\lazymsbuild` |
 | `LAZYMSBUILD_STATE_DIR` | The state root instead of `%LOCALAPPDATA%\lazymsbuild` (tests, portable setups) |
+| `LAZYMSBUILD_CLANGD_CONFIG` | clangd's user `config.yaml` path for tests and sandboxes; clangd itself still reads the real file |
 | `LAZYMSBUILD_EDITOR` | Like `ui.edit_at_line`, and stronger: for editor integrations that start lazymsbuild in their own terminal (the LazyVim one does) |
 | `EDITOR`, `VISUAL` | What `e` opens, without an `edit_at_line` |
 | `NO_COLOR` | No colors (<https://no-color.org>) |

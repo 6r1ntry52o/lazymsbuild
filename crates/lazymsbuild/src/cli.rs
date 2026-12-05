@@ -106,9 +106,13 @@ pub struct ProfileArg {
 
 #[derive(Debug, Args)]
 pub struct SyncArgs {
-    /// The configuration, as Configuration|Platform; it becomes the active one
+    /// The configuration, as Configuration|Platform; it becomes the active one unless --keep-active
     #[arg(long, value_name = "CONFIG|PLATFORM")]
     pub profile: Option<String>,
+
+    /// Work on the configuration without changing the active one or publishing its database
+    #[arg(long, requires = "profile")]
+    pub keep_active: bool,
 
     /// Overwrite a compile_commands.json that lazymsbuild did not write
     #[arg(long)]
@@ -139,9 +143,13 @@ pub struct BuildArgs {
     #[arg(long, value_name = "PROJECT")]
     pub target: Option<String>,
 
-    /// The configuration, as Configuration|Platform; it becomes the active one
+    /// The configuration, as Configuration|Platform; it becomes the active one unless --keep-active
     #[arg(long, value_name = "CONFIG|PLATFORM")]
     pub profile: Option<String>,
+
+    /// Work on the configuration without changing the active one or publishing its database
+    #[arg(long, requires = "profile")]
+    pub keep_active: bool,
 
     /// Rebuild instead of an incremental build
     #[arg(long, conflicts_with = "clean")]

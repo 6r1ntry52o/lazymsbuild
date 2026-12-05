@@ -112,8 +112,8 @@ GUI では構成ごとの DB の状態（DB の有無・項目数・カバレッ
 |---|---|
 | `lazymsbuild` | TUI を起動する |
 | `lazymsbuild init [--mode repo-root\|external] [--ignore exclude\|gitignore\|none]` | `.clangd` を書き、生成されるファイルを Git の対象から外す |
-| `lazymsbuild sync [--profile C\|P]` | ビルドせずに DB を埋める |
-| `lazymsbuild build [--target T] [--profile C\|P] [--rebuild\|--clean]` | TUI なしでビルドし、DB を更新する |
+| `lazymsbuild sync [--profile C\|P] [--keep-active]` | ビルドせずに DB を埋める |
+| `lazymsbuild build [--target T] [--profile C\|P] [--rebuild\|--clean] [--keep-active]` | TUI なしでビルドし、DB を更新する |
 | `lazymsbuild check [--profile C\|P]` | DB は完全で最新か |
 | `lazymsbuild switch <C\|P> [--force]` | 構成を現在のものにし、clangd の DB/索引先を合わせる |
 | `lazymsbuild status [--all-solutions]` | 構成を替えずに全構成の DB 状態を表示する |
@@ -121,7 +121,7 @@ GUI では構成ごとの DB の状態（DB の有無・項目数・カバレッ
 | `lazymsbuild path [--db\|--state\|--config]` | 各ファイルの場所（エディタはパスを自前で組み立てず、これを呼ぶ） |
 | `lazymsbuild completions <shell>` | シェル補完スクリプト（powershell, bash, zsh, fish, elvish） |
 
-共通のオプション: `--json`（機械向けの出力）、`-C <dir>`（`git -C` と同じ）、`--solution <file>`（リポジトリに複数あるとき。以後のコマンドとエディタも同じものを使います）、`-q`、`-v`。終了コード: `0` 成功、`1` 失敗（ビルドの失敗、問題の検出）、`2` 使い方の誤り。構成は `Configuration|Platform` と書き、シェルでは引用符で囲みます（`--profile "Release|x64"`）。`--profile` を付けると、その構成が現在の構成にもなります。
+共通のオプション: `--json`（機械向けの出力）、`-C <dir>`（`git -C` と同じ）、`--solution <file>`（リポジトリに複数あるとき。以後のコマンドとエディタも同じものを使います）、`-q`、`-v`。終了コード: `0` 成功、`1` 失敗（ビルドの失敗、問題の検出）、`2` 使い方の誤り。構成は `Configuration|Platform` と書き、シェルでは引用符で囲みます（`--profile "Release|x64"`）。`--profile` を付けると、その構成が現在の構成にもなります。`--keep-active`（`--profile` が必要）はその構成の DB だけを更新します。現在の構成または前回使ったソリューションと違う場合、現在の選択、公開済み DB、clangd の管理節は変えません。
 
 ## 置き場所
 
@@ -145,6 +145,11 @@ GUI では構成ごとの DB の状態（DB の有無・項目数・カバレッ
 | リポジトリのルートの `.lazymsbuild.toml` | チームで共有する設定（任意。コミットする） |
 | `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\profiles\<solution>-<hash>\<C>_<P>\` | 構成ごとの `compile_commands.json`、`meta.json`、clangd の索引。消しても構いません |
 | `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\` | その他の状態: `status.json`、`errors.txt`、ログ。消しても構いません |
+
+状態の場所は `LAZYMSBUILD_STATE_DIR`、lazymsbuild の個人設定の場所は
+`LAZYMSBUILD_CONFIG_DIR` で変えられます。テストやサンドボックスでは
+`LAZYMSBUILD_CLANGD_CONFIG` に clangd のユーザー `config.yaml` のパスを設定できます。
+clangd 自体は、本来のファイルを読みます。
 
 既定の `[clangd] index = "per-configuration"` では、`lazymsbuild init` と `switch` が clangd
 のユーザー `config.yaml` に印のある管理節を書きます。変更するのはこのリポジトリだけを対象とする

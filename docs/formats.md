@@ -37,6 +37,31 @@ Where things are, so that an editor never computes lazymsbuild's directories its
 All of them take `-C <dir>` to ask about another directory's project. With several solutions in a
 repository, the one used last is chosen.
 
+## `sync --json` and `build --json`
+
+The completed operation has these fields:
+
+```json
+{
+  "state": "succeeded",
+  "exit_code": 0,
+  "solution": "C:\\src\\repo\\MySolution.sln",
+  "profile": "Release|x64",
+  "active": "Debug|x64",
+  "published": false,
+  "publish_error": null,
+  "db": {},
+  "started_at": "2026-10-23T12:00:00.000+09:00",
+  "finished_at": "2026-10-23T12:00:04.000+09:00"
+}
+```
+
+`profile` is the configuration the command worked on. `active` is the active configuration after
+the command, or `null`. `published` says whether this operation wrote the published
+`compile_commands.json`; deliberately not publishing with `--keep-active` is not an error and
+leaves `publish_error` as `null`. The output also includes diagnostics, errors and warnings, notes,
+and the log path.
+
 ## `status.json`
 
 In the state directory. Written when a build or sync starts, every second while it runs, at every

@@ -16,6 +16,10 @@ events) carry a `format_version` and follow the same rules.
 - `lazymsbuild switch` and `lazymsbuild status`, with `--all-solutions` status and JSON output.
 - Managed repository-specific clangd user configuration blocks for `[clangd] index =
   "per-configuration"` (the default).
+- `sync --keep-active` and `build --keep-active` to work on a configuration without making it
+  active or publishing it.
+- `LAZYMSBUILD_CLANGD_CONFIG` to redirect lazymsbuild's clangd user configuration path for tests
+  and sandboxes.
 
 ### Changed
 
@@ -23,6 +27,8 @@ events) carry a `format_version` and follow the same rules.
   state files are renamed in place.
 - `doctor` checks that clangd's managed block points at the active configuration. Set `[clangd]
   index = "shared"` to retain the previous published-database index behaviour.
+- In `sync --json` and `build --json`, `profile` is the configuration the command worked on, and
+  `active` is the active configuration after the command.
 
 ### Fixed
 

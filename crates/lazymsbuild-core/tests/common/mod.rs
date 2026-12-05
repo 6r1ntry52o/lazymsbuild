@@ -105,9 +105,10 @@ pub fn runtime() -> tokio::runtime::Runtime {
 /// Runs a build and returns its outcome and every event.
 pub fn build(workspace: &mut Workspace, verb: Verb, target: Option<&str>) -> (Outcome, Vec<Event>) {
     let request = BuildRequest { target: target.map(str::to_string), verb, parallel: None, force: false };
+    let profile = workspace.active_profile().unwrap();
     runtime().block_on(async {
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let outcome = engine::build(workspace, &request, &tx, CancellationToken::new()).await.unwrap();
+        let outcome = engine::build(workspace, &profile, true, &request, &tx, CancellationToken::new()).await.unwrap();
         drop(tx);
         let mut events = Vec::new();
         while let Some(event) = rx.recv().await {
@@ -118,9 +119,10 @@ pub fn build(workspace: &mut Workspace, verb: Verb, target: Option<&str>) -> (Ou
 }
 
 pub fn sync(workspace: &mut Workspace) -> Outcome {
+    let profile = workspace.active_profile().unwrap();
     runtime().block_on(async {
         let (tx, _rx) = mpsc::unbounded_channel();
-        engine::sync(workspace, false, &tx, CancellationToken::new()).await.unwrap()
+        engine::sync(workspace, &profile, true, false, &tx, CancellationToken::new()).await.unwrap()
     })
 }
 

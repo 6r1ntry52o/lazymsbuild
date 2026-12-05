@@ -650,7 +650,10 @@ impl App {
         let (events, done, token) = (self.events.clone(), self.done.clone(), cancel.clone());
         tokio::spawn(async move {
             let started = Instant::now();
-            let result = engine::build(&mut ws, &request, &events, token).await;
+            let result = match ws.active_profile() {
+                Ok(profile) => engine::build(&mut ws, &profile, true, &request, &events, token).await,
+                Err(err) => Err(err),
+            };
             let _ = done.send(Done::Operation {
                 kind: RunKind::Build(verb),
                 result,
@@ -682,7 +685,10 @@ impl App {
         let (events, done, token) = (self.events.clone(), self.done.clone(), cancel.clone());
         tokio::spawn(async move {
             let started = Instant::now();
-            let result = engine::sync(&mut ws, false, &events, token).await;
+            let result = match ws.active_profile() {
+                Ok(profile) => engine::sync(&mut ws, &profile, true, false, &events, token).await,
+                Err(err) => Err(err),
+            };
             let _ =
                 done.send(Done::Operation { kind: RunKind::Sync, result, local: ws.local, elapsed: started.elapsed() });
         });

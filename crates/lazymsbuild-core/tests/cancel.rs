@@ -30,6 +30,7 @@ fn cancel_leaves_no_process_behind() {
     std::fs::write(&project, text).unwrap();
 
     let mut workspace = sb.workspace("Basic.sln");
+    let profile = workspace.active_profile().unwrap();
     let started = chrono::Local::now();
     let cancel = CancellationToken::new();
     let trigger = cancel.clone();
@@ -49,7 +50,7 @@ fn cancel_leaves_no_process_behind() {
         });
         let (tx, _rx) = mpsc::unbounded_channel();
         let request = BuildRequest { target: None, verb: Verb::Rebuild, parallel: None, force: false };
-        let outcome = engine::build(&mut workspace, &request, &tx, cancel).await.unwrap();
+        let outcome = engine::build(&mut workspace, &profile, true, &request, &tx, cancel).await.unwrap();
         (outcome, watcher.await.unwrap())
     });
     assert!(saw_ping, "the pre-build step never ran, so the cancel tested nothing");

@@ -200,27 +200,27 @@ where
     result
 }
 
-fn outcome_json(workspace: &Workspace, outcome: &Outcome, started: &str) -> serde_json::Value {
+fn outcome_json(workspace: &Workspace, profile: &Profile, outcome: &Outcome, started: &str) -> serde_json::Value {
     json!({
         "state": outcome.state,
         "exit_code": outcome.exit_code,
         "solution": workspace.solution.path,
-        "profile": workspace.active_profile().ok().map(|p| p.to_string()),
+        "profile": profile.to_string(),
+        "active": workspace.active_profile().ok().map(|p| p.to_string()),
         "started_at": started,
         "finished_at": time::now(),
         "errors": outcome.errors(),
         "warnings": outcome.warnings(),
         "diagnostics": outcome.diagnostics,
         "db": outcome.db,
-        "published": outcome.publish_error.is_none() && outcome.db.is_some(),
+        "published": outcome.published,
         "publish_error": outcome.publish_error,
         "notes": outcome.notes,
         "log": outcome.log,
     })
 }
 
-fn print_summary(verb: &str, workspace: &Workspace, outcome: &Outcome, elapsed: std::time::Duration) {
-    let profile = workspace.active_profile().map(|p| p.to_string()).unwrap_or_default();
+fn print_summary(verb: &str, profile: &Profile, outcome: &Outcome, elapsed: std::time::Duration) {
     let state = match outcome.state {
         State::Succeeded => style::green(&format!("{verb} succeeded")),
         State::Cancelled => style::yellow(&format!("{verb} cancelled")),
@@ -251,46 +251,65 @@ fn exit_code(outcome: &Outcome) -> i32 {
     if outcome.state == State::Succeeded && outcome.publish_error.is_none() { 0 } else { 1 }
 }
 
+fn operation_publishes(workspace: &Workspace, profile: &Profile, keep_active: bool) -> bool {
+    !keep_active
+        || (workspace.active_profile().ok().as_ref() == Some(profile)
+            && workspace
+                .local
+                .last_solution
+                .as_deref()
+                .is_some_and(|last| lazymsbuild_core::paths::same(last, &workspace.solution.path)))
+}
+
 pub async fn sync(global: &Global, args: &SyncArgs) -> Result<i32> {
-    let mut workspace = open_workspace(global)?;
-    if let Some(text) = &args.profile {
-        let profile = resolve_profile(&workspace, text)?;
-        workspace.set_active_profile(&profile)?;
+    let mut workspace = if args.keep_active {
+        open_named_workspace(global, global.solution.clone().unwrap_or_default())?
+    } else {
+        open_workspace(global)?
+    };
+    let requested = args.profile.as_deref().map(|text| resolve_profile(&workspace, text)).transpose()?;
+    let profile = requested.clone().unwrap_or(workspace.active_profile()?);
+    let publish = operation_publishes(&workspace, &profile, args.keep_active);
+    if publish && let Some(profile) = &requested {
+        workspace.set_active_profile(profile)?;
     }
     let started = time::now();
     let clock = std::time::Instant::now();
     let force = args.force;
     let outcome = run_operation(global, |tx, cancel| {
         let workspace = &mut workspace;
-        async move { engine::sync(workspace, force, &tx, cancel).await }
+        let profile = &profile;
+        async move { engine::sync(workspace, profile, publish, force, &tx, cancel).await }
     })
     .await?;
     if global.json {
-        print_json(&outcome_json(&workspace, &outcome, &started));
+        print_json(&outcome_json(&workspace, &profile, &outcome, &started));
     } else {
-        print_summary("Sync", &workspace, &outcome, clock.elapsed());
+        print_summary("Sync", &profile, &outcome, clock.elapsed());
     }
     Ok(exit_code(&outcome))
 }
 
 pub async fn build(global: &Global, args: &BuildArgs) -> Result<i32> {
-    let mut workspace = open_workspace(global)?;
-    let profile = args.profile.as_deref().map(|text| resolve_profile(&workspace, text)).transpose()?;
+    let mut workspace = if args.keep_active {
+        open_named_workspace(global, global.solution.clone().unwrap_or_default())?
+    } else {
+        open_workspace(global)?
+    };
+    let requested = args.profile.as_deref().map(|text| resolve_profile(&workspace, text)).transpose()?;
+    let profile = requested.clone().unwrap_or(workspace.active_profile()?);
     // Check the target before switching the active configuration: a refused command changes nothing.
     if let Some(name) = &args.target {
-        let wanted = match &profile {
-            Some(profile) => profile.clone(),
-            None => workspace.active_profile()?,
-        };
         let project = workspace.solution.find_project(name).with_context(|| {
             let names: Vec<&str> = workspace.solution.cpp_projects().map(|p| p.name.as_str()).collect();
             format!("no project {name} in {}; it has: {}", workspace.solution.file_name(), names.join(", "))
         })?;
-        if !project.builds_in(&wanted) {
-            bail!("{} is not built in {wanted} (the solution configuration does not include it)", project.name);
+        if !project.builds_in(&profile) {
+            bail!("{} is not built in {profile} (the solution configuration does not include it)", project.name);
         }
     }
-    if let Some(profile) = &profile {
+    let publish = operation_publishes(&workspace, &profile, args.keep_active);
+    if publish && let Some(profile) = &requested {
         workspace.set_active_profile(profile)?;
     }
     let request = BuildRequest {
@@ -310,19 +329,21 @@ pub async fn build(global: &Global, args: &BuildArgs) -> Result<i32> {
     let outcome = run_operation(global, |tx, cancel| {
         let workspace = &mut workspace;
         let request = &request;
-        async move { engine::build(workspace, request, &tx, cancel).await }
+        let profile = &profile;
+        async move { engine::build(workspace, profile, publish, request, &tx, cancel).await }
     })
     .await?;
     if global.json {
-        print_json(&outcome_json(&workspace, &outcome, &started));
+        print_json(&outcome_json(&workspace, &profile, &outcome, &started));
     } else {
         if global.quiet == 1 {
             for d in &outcome.diagnostics {
                 say!("{}", diagnostic_line(d));
             }
         }
-        print_summary(&request.verb.to_string(), &workspace, &outcome, clock.elapsed());
+        print_summary(&request.verb.to_string(), &profile, &outcome, clock.elapsed());
     }
+
     Ok(exit_code(&outcome))
 }
 

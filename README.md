@@ -144,8 +144,8 @@ configured editor.
 |---|---|
 | `lazymsbuild` | Start the TUI |
 | `lazymsbuild init [--mode repo-root\|external] [--ignore exclude\|gitignore\|none]` | Write `.clangd` and keep generated files out of Git |
-| `lazymsbuild sync [--profile C\|P]` | Fill the database without building |
-| `lazymsbuild build [--target T] [--profile C\|P] [--rebuild\|--clean]` | Build without the TUI and update the database |
+| `lazymsbuild sync [--profile C\|P] [--keep-active]` | Fill the database without building |
+| `lazymsbuild build [--target T] [--profile C\|P] [--rebuild\|--clean] [--keep-active]` | Build without the TUI and update the database |
 | `lazymsbuild check [--profile C\|P]` | Is the database complete and current? |
 | `lazymsbuild switch <C\|P> [--force]` | Make the configuration active and point clangd at its database/index |
 | `lazymsbuild status [--all-solutions]` | Show every configuration's database state without switching |
@@ -157,6 +157,9 @@ Common options: `--json` (machine-readable output), `-C <dir>` (as `git -C`), `-
 (when a repository has several; later commands and editors then use the same one), `-q`, `-v`. Exit codes: `0` success, `1` failure (a failed build,
 problems found), `2` wrong usage. Configurations are written `Configuration|Platform`; quote them
 in a shell (`--profile "Release|x64"`). `--profile` also makes that configuration the active one.
+With `--keep-active` (requires `--profile`), the command updates only that configuration's database:
+when it differs from the active configuration or solution last used, the active selection,
+published database and clangd managed block stay unchanged.
 
 ## Where things go
 
@@ -183,6 +186,10 @@ Outside the repository:
 | `.lazymsbuild.toml` at the repository root | Settings shared with the team (optional, committed) |
 | `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\profiles\<solution>-<hash>\<C>_<P>\` | One configuration's `compile_commands.json`, `meta.json` and clangd index. Safe to delete |
 | `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\` | Other state: `status.json`, `errors.txt`, logs. Safe to delete |
+
+Set `LAZYMSBUILD_STATE_DIR` to override the state root and `LAZYMSBUILD_CONFIG_DIR` to override the
+lazymsbuild user configuration directory. Set `LAZYMSBUILD_CLANGD_CONFIG` to the clangd user
+`config.yaml` path for tests and sandboxes; clangd itself still reads the real file.
 
 With the default `[clangd] index = "per-configuration"`, `lazymsbuild init` and `switch` maintain a
 marked block in clangd's user `config.yaml`. Only that repository's `PathMatch` section is changed;

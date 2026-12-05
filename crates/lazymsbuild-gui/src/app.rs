@@ -407,6 +407,7 @@ impl Model {
                 .map_err(anyhow::Error::from)
                 .and_then(|runtime| {
                     runtime.block_on(async {
+                        let profile = workspace.active_profile()?;
                         match operation {
                             Operation::Build | Operation::Rebuild | Operation::Clean => {
                                 let verb = match operation {
@@ -416,13 +417,17 @@ impl Model {
                                 };
                                 engine::build(
                                     &mut workspace,
+                                    &profile,
+                                    true,
                                     &BuildRequest { target: None, verb, parallel: None, force },
                                     &events_tx,
                                     task_cancel,
                                 )
                                 .await
                             }
-                            Operation::Sync => engine::sync(&mut workspace, force, &events_tx, task_cancel).await,
+                            Operation::Sync => {
+                                engine::sync(&mut workspace, &profile, true, force, &events_tx, task_cancel).await
+                            }
                             Operation::Refresh | Operation::Switch => unreachable!(),
                         }
                     })

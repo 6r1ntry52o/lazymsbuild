@@ -87,6 +87,8 @@ pub struct Outcome {
     pub report: Option<ApplyReport>,
     pub check: Option<Report>,
     pub db: Option<DbStatus>,
+    /// Whether this operation published the updated database.
+    pub published: bool,
     /// Why the database was not published, when it was not.
     pub publish_error: Option<String>,
     /// Whether the publish failed only because the output was not written by lazymsbuild.
@@ -246,23 +248,26 @@ fn header(program: &Path, args: &[String]) -> String {
     format!("> {}", cmdline::join_args(std::iter::once(program.display().to_string()).chain(args.iter().cloned())))
 }
 
-/// Builds, then updates the active configuration's database from what the build compiled.
+/// Builds `profile`, then updates its database from what the build compiled.
 pub async fn build(
     workspace: &mut Workspace,
+    profile: &Profile,
+    publish: bool,
     request: &BuildRequest,
     events: &mpsc::UnboundedSender<Event>,
     cancel: CancellationToken,
 ) -> Result<Outcome> {
-    let profile = workspace.active_profile()?;
     if let Some(name) = &request.target {
         let project =
             workspace.solution.find_project(name).with_context(|| format!("no project {name} in the solution"))?;
-        if !project.builds_in(&profile) {
+        if !project.builds_in(profile) {
             bail!("{} is not built in {profile} (the solution configuration does not include it)", project.name);
         }
     }
     let _lock = acquire(workspace)?;
-    workspace.remember_solution()?;
+    if publish {
+        workspace.remember_solution()?;
+    }
     let started_at = time::now();
     let stamp = time::file_stamp();
     let log_path = workspace.logs_dir().join(format!("{stamp}.log"));
@@ -303,7 +308,7 @@ pub async fn build(
         solution: &workspace.solution.path,
         target: target_name.as_deref(),
         verb: request.verb,
-        profile: &profile,
+        profile,
         parallel: request.parallel.unwrap_or(workspace.config.build.parallel),
         max_cpu_count: workspace.config.build.max_cpu_count,
         verbosity: &workspace.config.build.verbosity,
@@ -373,6 +378,7 @@ pub async fn build(
         report: None,
         check: None,
         db: None,
+        published: false,
         publish_error: None,
         publish_needs_force: false,
         notes,
@@ -393,7 +399,17 @@ pub async fn build(
             errors: run.collector.errors() as u32,
             warnings: run.collector.warnings() as u32,
         };
-        apply_and_publish(workspace, &profile, x, replace, &started_at, Some(last_build), request.force, &mut outcome)?;
+        apply_and_publish(
+            workspace,
+            profile,
+            publish,
+            x,
+            replace,
+            &started_at,
+            Some(last_build),
+            request.force,
+            &mut outcome,
+        )?;
     }
     for note in outcome.notes.clone() {
         run.note(note);
@@ -418,6 +434,7 @@ fn state_name(state: State) -> &'static str {
 fn apply_and_publish(
     workspace: &mut Workspace,
     profile: &Profile,
+    publish: bool,
     extraction: &Extraction,
     replace: bool,
     captured_at: &str,
@@ -440,12 +457,18 @@ fn apply_and_publish(
         report.updated,
         report.removed
     ));
-    match store::publish(workspace, &db, force) {
-        Ok(path) => outcome.notes.push(format!("published {}", workspace.display_path(&path))),
-        Err(err) => {
-            outcome.publish_needs_force = matches!(err.downcast_ref::<PublishError>(), Some(PublishError::Foreign(_)));
-            outcome.publish_error = Some(format!("{err:#}"));
-            outcome.notes.push(format!("not published: {err:#}"));
+    if publish {
+        match store::publish(workspace, &db, force) {
+            Ok(path) => {
+                outcome.published = true;
+                outcome.notes.push(format!("published {}", workspace.display_path(&path)));
+            }
+            Err(err) => {
+                outcome.publish_needs_force =
+                    matches!(err.downcast_ref::<PublishError>(), Some(PublishError::Foreign(_)));
+                outcome.publish_error = Some(format!("{err:#}"));
+                outcome.notes.push(format!("not published: {err:#}"));
+            }
         }
     }
     let check = check::run_with(workspace, profile, &db, &projects, unreadable)?;
@@ -467,21 +490,24 @@ pub fn db_status(workspace: &Workspace, check: &Report, delta: i64) -> DbStatus 
     }
 }
 
-/// Rebuilds the active configuration's database with the design-time extractor (method A).
+/// Rebuilds `profile`'s database with the design-time extractor (method A).
 pub async fn sync(
     workspace: &mut Workspace,
+    profile: &Profile,
+    publish: bool,
     force: bool,
     events: &mpsc::UnboundedSender<Event>,
     cancel: CancellationToken,
 ) -> Result<Outcome> {
-    let profile = workspace.active_profile()?;
     let exe = match design_time::find(workspace.config.extractor.design_time.as_deref(), &workspace.root) {
         design_time::Lookup::Found { exe, .. } => exe,
         design_time::Lookup::Disabled => bail!("sync is turned off (extractor.design_time = \"off\")"),
         design_time::Lookup::Missing(searched) => return Err(SyncUnavailable(searched).into()),
     };
     let _lock = acquire(workspace)?;
-    workspace.remember_solution()?;
+    if publish {
+        workspace.remember_solution()?;
+    }
     let started_at = time::now();
     let stamp = time::file_stamp();
     let log_path = workspace.logs_dir().join(format!("{stamp}.log"));
@@ -501,7 +527,7 @@ pub async fn sync(
     std::fs::create_dir_all(workspace.tmp_dir())?;
     let output = workspace.tmp_dir().join(format!("design-time-{stamp}.json"));
     let config_file = design_time::ConfigFile::find(workspace.solution.dir(), &workspace.root);
-    let plan = design_time::plan(&workspace.solution.path, &profile, config_file.as_ref(), &output);
+    let plan = design_time::plan(&workspace.solution.path, profile, config_file.as_ref(), &output);
     for note in &plan.notes {
         run.note(note.clone());
     }
@@ -524,6 +550,7 @@ pub async fn sync(
         report: None,
         check: None,
         db: None,
+        published: false,
         publish_error: None,
         publish_needs_force: false,
         notes: Vec::new(),
@@ -544,9 +571,9 @@ pub async fn sync(
         match design_time::read_output(&output) {
             Ok(entries) => {
                 let (projects, _) = check::load_projects(workspace);
-                let x = design_time::extraction(entries, &workspace.solution, &profile, &projects);
+                let x = design_time::extraction(entries, &workspace.solution, profile, &projects);
                 outcome.notes.extend(x.warnings.iter().cloned());
-                apply_and_publish(workspace, &profile, &x, true, &started_at, None, force, &mut outcome)
+                apply_and_publish(workspace, profile, publish, &x, true, &started_at, None, force, &mut outcome)
             }
             Err(err) => {
                 outcome.state = State::Failed;
