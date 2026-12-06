@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::cli::{
-    BuildArgs, CompletionsArgs, DoctorArgs, Global, IgnoreArg, InitArgs, ModeArg, PathArgs, ProfileArg, StatusArgs,
+    BuildArgs, CheckArgs, CompletionsArgs, DoctorArgs, Global, IgnoreArg, InitArgs, ModeArg, PathArgs, StatusArgs,
     SwitchArgs, SyncArgs,
 };
 use crate::style::{self, say};
@@ -475,22 +475,43 @@ pub fn status(global: &Global, args: &StatusArgs) -> Result<i32> {
 
 // --- check ------------------------------------------------------------------------------------
 
-pub fn check(global: &Global, args: &ProfileArg) -> Result<i32> {
+pub fn check(global: &Global, args: &CheckArgs) -> Result<i32> {
     let workspace = open_workspace(global)?;
+    if args.all_profiles {
+        let reports = check::run_all(&workspace)?;
+        if global.json {
+            let values = reports.iter().map(check_json).collect::<Result<Vec<_>>>()?;
+            print_json(&json!(values));
+        } else {
+            for report in &reports {
+                print_check_report(global, report);
+            }
+        }
+        return Ok(if reports.iter().all(check::Report::ok) { 0 } else { 1 });
+    }
+
     let profile = match &args.profile {
         Some(text) => resolve_profile(&workspace, text)?,
         None => workspace.active_profile()?,
     };
     let report = check::run(&workspace, &profile)?;
-    let problems = report.problems();
     if global.json {
-        let mut value = serde_json::to_value(&report)?;
-        value["problems"] = json!(problems);
-        value["ok"] = json!(problems.is_empty());
-        print_json(&value);
-        return Ok(if problems.is_empty() { 0 } else { 1 });
+        print_json(&check_json(&report)?);
+    } else {
+        print_check_report(global, &report);
     }
+    Ok(if report.ok() { 0 } else { 1 })
+}
 
+fn check_json(report: &check::Report) -> Result<serde_json::Value> {
+    let problems = report.problems();
+    let mut value = serde_json::to_value(report)?;
+    value["problems"] = json!(problems);
+    value["ok"] = json!(problems.is_empty());
+    Ok(value)
+}
+
+fn print_check_report(global: &Global, report: &check::Report) {
     let ok = |good: bool| if good { style::green("✔") } else { style::red("✘") };
     let warn = |good: bool| if good { style::green("✔") } else { style::yellow("⚠") };
     let limit = if global.verbose > 0 { usize::MAX } else { 10 };
@@ -506,7 +527,7 @@ pub fn check(global: &Global, args: &ProfileArg) -> Result<i32> {
     say!("{} {}", style::bold(&report.profile), style::dim(&format!("-> {}", report.output)));
     if !report.database_exists {
         say!("  {} database      none yet: run `lazymsbuild sync` (or rebuild the solution)", style::red("✘"));
-        return Ok(1);
+        return;
     }
     let methods: Vec<String> = report.methods.iter().map(|(m, n)| format!("{m} {n}")).collect();
     let updated = report.updated_at.as_deref().map(time::clock).unwrap_or_else(|| "?".into());
@@ -593,7 +614,6 @@ pub fn check(global: &Global, args: &ProfileArg) -> Result<i32> {
     for (project, error) in &report.unreadable {
         say!("  {} {project}: {error}", style::red("✘"));
     }
-    Ok(if problems.is_empty() { 0 } else { 1 })
 }
 
 // --- doctor -----------------------------------------------------------------------------------

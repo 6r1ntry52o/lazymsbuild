@@ -20,6 +20,8 @@ events) carry a `format_version` and follow the same rules.
   active or publishing it.
 - `LAZYMSBUILD_CLANGD_CONFIG` to redirect lazymsbuild's clangd user configuration path for tests
   and sandboxes.
+- `check --json` reports per-project files and configuration types, and `check --all-profiles`
+  checks every solution configuration with one project-file load.
 
 ### Changed
 

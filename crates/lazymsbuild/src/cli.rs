@@ -54,7 +54,7 @@ pub enum Command {
     /// Build without the TUI and update the database
     Build(BuildArgs),
     /// Check that the database is complete and current
-    Check(ProfileArg),
+    Check(CheckArgs),
     /// Switch the active configuration and publish its database
     Switch(SwitchArgs),
     /// Show database status for every configuration without switching
@@ -98,10 +98,14 @@ pub enum IgnoreArg {
 }
 
 #[derive(Debug, Args)]
-pub struct ProfileArg {
+pub struct CheckArgs {
     /// The configuration, as Configuration|Platform (default: the active one)
-    #[arg(long, value_name = "CONFIG|PLATFORM")]
+    #[arg(long, value_name = "CONFIG|PLATFORM", conflicts_with = "all_profiles")]
     pub profile: Option<String>,
+
+    /// Check every configuration in the solution
+    #[arg(long)]
+    pub all_profiles: bool,
 }
 
 #[derive(Debug, Args)]

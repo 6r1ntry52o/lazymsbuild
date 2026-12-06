@@ -106,6 +106,38 @@ one), so watch the **directory** for changes to `status.json`, not the file itse
 A run has ended when `state` is not `syncing` or `building`. A new run has a new `started_at`;
 compare it too, since a short run can start and end between two looks.
 
+## `check --json`
+
+One report is emitted for the requested profile, or the active profile by default:
+
+| Field | Meaning |
+|---|---|
+| `profile` | The checked solution configuration |
+| `database` | The absolute path to that configuration's database |
+| `output` | The published `compile_commands.json` path |
+| `database_exists` | Whether the profile database exists |
+| `entries` | Number of compilation-database entries |
+| `updated_at` | The database's last update time, or `null` |
+| `methods` | Entry counts by capture method |
+| `coverage` | Compiled sources covered by database entries, with missing paths |
+| `stale` | Projects whose inputs changed after their entries were captured |
+| `orphans` | Database entries that no project lists |
+| `duplicates` | Sources built by more than one project |
+| `sync` | Whether the published database matches (`in-sync`, `out-of-sync`, `no-output`, or `no-database`) |
+| `other_databases` | Other `compile_commands.json` files clangd may read, and whether they shadow ours |
+| `ignored` | Whether generated files are ignored by Git |
+| `unresolved` | Project item specifications lazymsbuild could not resolve |
+| `unreadable` | Project files lazymsbuild could not read |
+| `problems` | Human-readable checks that make the report fail |
+| `ok` | `true` when `problems` is empty |
+| `projects` | Readable C/C++ projects in solution order |
+
+Each `projects` item contains the solution `name`, the absolute `.vcxproj` `path`, whether the
+solution configuration `builds` it, the mapped project's `configuration_type` (or `null`), and the
+absolute `sources`, `excluded`, and `headers` item paths for the mapped project configuration.
+`--all-profiles --json` emits an array of these same reports in solution configuration order;
+text output prints one report after another. `--all-profiles` cannot be combined with `--profile`.
+
 ## `errors.txt`
 
 In the state directory: the last build's errors, then its warnings, one per line, in the MSVC

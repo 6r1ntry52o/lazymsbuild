@@ -22,7 +22,7 @@ use crate::config::OutputMode;
 use crate::extract::Method;
 use crate::solution::Profile;
 use crate::store::{self, ProfileDb};
-use crate::vcxproj::ProjectFile;
+use crate::vcxproj::{ProjectFile, SourceState};
 use crate::workspace::Workspace;
 use crate::{fsutil, git, paths, time};
 
@@ -76,6 +76,17 @@ pub struct OtherDatabase {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct ProjectItems {
+    pub name: String,
+    pub path: String,
+    pub builds: bool,
+    pub configuration_type: Option<String>,
+    pub sources: Vec<String>,
+    pub excluded: Vec<String>,
+    pub headers: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct Report {
     pub profile: String,
     pub database: String,
@@ -96,6 +107,7 @@ pub struct Report {
     pub unresolved: BTreeMap<String, Vec<String>>,
     /// Projects that could not be read.
     pub unreadable: BTreeMap<String, String>,
+    pub projects: Vec<ProjectItems>,
 }
 
 impl Report {
@@ -171,6 +183,27 @@ pub fn run(workspace: &Workspace, profile: &Profile) -> Result<Report> {
     run_with(workspace, profile, &db, &projects, unreadable)
 }
 
+/// Runs every solution configuration, reusing the project files parsed once for all reports.
+pub fn run_all(workspace: &Workspace) -> Result<Vec<Report>> {
+    run_all_with_loader(workspace, load_projects)
+}
+
+fn run_all_with_loader(
+    workspace: &Workspace,
+    load: impl FnOnce(&Workspace) -> (HashMap<String, ProjectFile>, BTreeMap<String, String>),
+) -> Result<Vec<Report>> {
+    let (projects, unreadable) = load(workspace);
+    workspace
+        .solution
+        .profiles
+        .iter()
+        .map(|profile| {
+            let db = ProfileDb::load(workspace, profile)?;
+            run_with(workspace, profile, &db, &projects, unreadable.clone())
+        })
+        .collect()
+}
+
 pub fn run_with(
     workspace: &Workspace,
     profile: &Profile,
@@ -187,6 +220,7 @@ pub fn run_with(
     let mut stale = Vec::new();
     let mut unresolved = BTreeMap::new();
     let mut listed_anywhere = BTreeSet::new();
+    let mut project_items = Vec::new();
 
     for project in solution.cpp_projects() {
         let Some(file) = projects.get(&project.key()) else { continue };
@@ -196,7 +230,36 @@ pub fn run_with(
         if !file.unresolved.is_empty() {
             unresolved.insert(workspace.display_path(&project.path), file.unresolved.clone());
         }
-        let Some(config) = project.config_for(profile).filter(|c| c.build) else { continue };
+        let config = project.config_for(profile);
+        let mut sources = Vec::new();
+        let mut excluded = Vec::new();
+        let mut headers = Vec::new();
+        if let Some(config) = config {
+            for source in &file.sources {
+                match source.state(&config.profile) {
+                    SourceState::Built => sources.push(source.path.display().to_string()),
+                    SourceState::Excluded => excluded.push(source.path.display().to_string()),
+                    SourceState::NotInConfiguration => {}
+                }
+            }
+            headers.extend(
+                file.headers
+                    .iter()
+                    .filter(|header| header.applies(&config.profile))
+                    .map(|header| header.path.display().to_string()),
+            );
+        }
+        project_items.push(ProjectItems {
+            name: project.name.clone(),
+            path: project.path.display().to_string(),
+            builds: config.is_some_and(|c| c.build),
+            configuration_type: config.and_then(|c| file.configuration_type(&c.profile)).map(str::to_string),
+            sources,
+            excluded,
+            headers,
+        });
+
+        let Some(config) = config.filter(|c| c.build) else { continue };
 
         for source in file.built_sources(&config.profile) {
             let slot = compiled_by
@@ -285,6 +348,7 @@ pub fn run_with(
         ignored: ignore_state(workspace, &output),
         unresolved,
         unreadable,
+        projects: project_items,
     })
 }
 
@@ -352,5 +416,98 @@ fn ignore_state(workspace: &Workspace, output: &Path) -> IgnoreState {
             if untracked.is_empty() { IgnoreState::Ignored } else { IgnoreState::NotIgnored(untracked) }
         }
         Err(_) => IgnoreState::GitUnavailable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::fs;
+
+    use super::*;
+    use crate::workspace::OpenOptions;
+
+    fn write(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn reports_project_items_using_the_mapped_project_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            &root.join("Test.sln"),
+            r#"Microsoft Visual Studio Solution File, Format Version 12.00
+VisualStudioVersion = 17.0.0.0
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "External Build", "src\External\External.vcxproj", "{A1B2C3D4-0001-4000-8000-000000000001}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Core", "src\Core\Core.vcxproj", "{A1B2C3D4-0002-4000-8000-000000000002}"
+EndProject
+Global
+    GlobalSection(SolutionConfigurationPlatforms) = preSolution
+        Debug|x86 = Debug|x86
+    EndGlobalSection
+    GlobalSection(ProjectConfigurationPlatforms) = postSolution
+        {A1B2C3D4-0001-4000-8000-000000000001}.Debug|x86.ActiveCfg = Debug|Win32
+        {A1B2C3D4-0002-4000-8000-000000000002}.Debug|x86.ActiveCfg = Debug|Win32
+        {A1B2C3D4-0002-4000-8000-000000000002}.Debug|x86.Build.0 = Debug|Win32
+    EndGlobalSection
+EndGlobal
+"#,
+        );
+        write(
+            &root.join(r"src\External\External.vcxproj"),
+            r#"<Project>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ConfigurationType>Makefile</ConfigurationType>
+  </PropertyGroup>
+</Project>"#,
+        );
+        write(&root.join(r"src\Core\excluded.cpp"), "");
+        write(&root.join(r"src\Core\core.h"), "");
+        write(
+            &root.join(r"src\Core\Core.vcxproj"),
+            r#"<Project>
+  <PropertyGroup><ConfigurationType>DynamicLibrary</ConfigurationType></PropertyGroup>
+  <ItemGroup>
+    <ClCompile Include="excluded.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClInclude Include="core.h" />
+  </ItemGroup>
+</Project>"#,
+        );
+
+        let workspace = Workspace::open(&OpenOptions {
+            start: root.to_path_buf(),
+            solution: Some(root.join("Test.sln")),
+            state_root: Some(root.join("state")),
+            user_config_dir: Some(root.join("config")),
+            ..Default::default()
+        })
+        .unwrap();
+        let profile = Profile::new("Debug", "x86");
+        let loads = Cell::new(0);
+        let reports = run_all_with_loader(&workspace, |workspace| {
+            loads.set(loads.get() + 1);
+            load_projects(workspace)
+        })
+        .unwrap();
+        assert_eq!(loads.get(), 1);
+        assert_eq!(reports[0].profile, profile.to_string());
+        let report = &reports[0];
+
+        assert_eq!(report.projects.len(), 2);
+        let external = &report.projects[0];
+        assert_eq!(external.name, "External Build");
+        assert!(!external.builds);
+        assert_eq!(external.configuration_type.as_deref(), Some("Makefile"));
+        assert!(external.sources.is_empty());
+
+        let core = &report.projects[1];
+        assert!(core.builds);
+        assert_eq!(core.configuration_type.as_deref(), Some("DynamicLibrary"));
+        assert!(core.sources.is_empty());
+        assert_eq!(core.excluded, [root.join(r"src\Core\excluded.cpp").display().to_string()]);
+        assert_eq!(core.headers, [root.join(r"src\Core\core.h").display().to_string()]);
     }
 }

@@ -1,7 +1,7 @@
 //! Project files (`.vcxproj`): which sources a configuration compiles, and which files can change
 //! the compile commands.
 //!
-//! This is not an MSBuild evaluator. It reads the `ClCompile` items of the project and of the
+//! This is not an MSBuild evaluator. It reads the `ClCompile` and `ClInclude` items of the project and of the
 //! files it imports directly from the repository (shared items projects, `.props`), and it
 //! understands only the conditions Visual Studio writes for configurations:
 //! `'$(Configuration)|$(Platform)'=='Debug|x64'`, `'$(Configuration)'=='Debug'`,
@@ -26,6 +26,8 @@ pub struct ProjectFile {
     /// `ProjectConfiguration` items (`Debug|Win32`, ...).
     pub configurations: Vec<Profile>,
     pub sources: Vec<Source>,
+    pub headers: Vec<Header>,
+    configuration_types: Vec<(Condition, String)>,
     /// Files whose change can change compile commands: the project file, the files it imports
     /// directly from the repository, and the `Directory.Build.props` / `.targets` MSBuild picks up.
     pub inputs: Vec<PathBuf>,
@@ -40,6 +42,14 @@ pub struct Source {
     pub key: String,
     conditions: Vec<Condition>,
     excluded: Vec<(Condition, bool)>,
+}
+
+/// A `ClInclude` item.
+#[derive(Clone, Debug)]
+pub struct Header {
+    pub path: PathBuf,
+    pub key: String,
+    conditions: Vec<Condition>,
 }
 
 /// Whether a configuration compiles a source.
@@ -68,6 +78,12 @@ impl Source {
     }
 }
 
+impl Header {
+    pub fn applies(&self, profile: &Profile) -> bool {
+        !self.conditions.iter().any(|c| c.holds(profile) == Some(false))
+    }
+}
+
 impl ProjectFile {
     /// Reads a project file. `solution_dir` resolves `$(SolutionDir)`; `repo_root` limits which
     /// imported files are followed.
@@ -82,6 +98,8 @@ impl ProjectFile {
             path: path.clone(),
             configurations: Vec::new(),
             sources: Vec::new(),
+            headers: Vec::new(),
+            configuration_types: Vec::new(),
             inputs: vec![path.clone()],
             unresolved: Vec::new(),
         };
@@ -108,15 +126,28 @@ impl ProjectFile {
         }
 
         // Directory.Build.props / .targets, which MSBuild imports implicitly, and what they import.
+        // MSBuild evaluates Directory.Build.props before the project body and Directory.Build.targets
+        // after it, so a ConfigurationType there loses to, or overrides, the project's own.
         for name in ["Directory.Build.props", "Directory.Build.targets"] {
             let Some(found) = find_above(&project_dir, name) else { continue };
             push_unique_path(&mut project.inputs, &found);
             let Ok(found_text) = text::read_text(&found) else { continue };
             let Ok(found_doc) = roxmltree::Document::parse_with_options(&found_text, xml_options()) else { continue };
+            let mut types = configuration_types(&found_doc);
             for import in imports(&found_doc, &found, &context) {
                 if import.is_file() {
                     push_unique_path(&mut project.inputs, &import);
+                    let Ok(imported_text) = text::read_text(&import) else { continue };
+                    let Ok(imported) = roxmltree::Document::parse_with_options(&imported_text, xml_options()) else {
+                        continue;
+                    };
+                    types.extend(configuration_types(&imported));
                 }
+            }
+            if name == "Directory.Build.props" {
+                project.configuration_types.splice(0..0, types);
+            } else {
+                project.configuration_types.extend(types);
             }
         }
         Ok(project)
@@ -132,7 +163,17 @@ impl ProjectFile {
         self.sources.iter().any(|s| s.key == key)
     }
 
+    /// The last `ConfigurationType` whose condition is known to hold.
+    pub fn configuration_type(&self, profile: &Profile) -> Option<&str> {
+        self.configuration_types
+            .iter()
+            .rev()
+            .find(|(condition, _)| condition.holds(profile) == Some(true))
+            .map(|(_, value)| value.as_str())
+    }
+
     fn read_items(&mut self, doc: &roxmltree::Document<'_>, file: &Path, context: &Expander<'_>) {
+        self.read_configuration_types(doc);
         let file_dir = file.parent().unwrap_or(Path::new("."));
         for group in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "ItemGroup") {
             let group_condition = Condition::parse(group.attribute("Condition").unwrap_or_default());
@@ -176,7 +217,34 @@ impl ProjectFile {
                     }
                 }
             }
+            for item in group.children().filter(|n| n.is_element() && n.tag_name().name() == "ClInclude") {
+                let item_condition = Condition::parse(item.attribute("Condition").unwrap_or_default());
+                if let Some(include) = item.attribute("Include") {
+                    let exclude: HashSet<String> = item
+                        .attribute("Exclude")
+                        .map(|e| self.resolve(e, file_dir, context).into_iter().map(|p| paths::key(&p)).collect())
+                        .unwrap_or_default();
+                    for path in self.resolve(include, file_dir, context) {
+                        let key = paths::key(&path);
+                        if !exclude.contains(&key) {
+                            self.headers.push(Header {
+                                path,
+                                key,
+                                conditions: vec![group_condition.clone(), item_condition.clone()],
+                            });
+                        }
+                    }
+                } else if let Some(remove) = item.attribute("Remove") {
+                    let keys: HashSet<String> =
+                        self.resolve(remove, file_dir, context).iter().map(|p| paths::key(p)).collect();
+                    self.headers.retain(|header| !keys.contains(&header.key));
+                }
+            }
         }
+    }
+
+    fn read_configuration_types(&mut self, doc: &roxmltree::Document<'_>) {
+        self.configuration_types.extend(configuration_types(doc));
     }
 
     /// Resolves an item specification (`a.cpp;src\*.cpp`) to files. Unresolvable parts are recorded.
@@ -197,6 +265,18 @@ impl ProjectFile {
         }
         out
     }
+}
+
+/// The `ConfigurationType` properties of a file, in document order, with their group's condition.
+fn configuration_types(doc: &roxmltree::Document<'_>) -> Vec<(Condition, String)> {
+    let mut types = Vec::new();
+    for group in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "PropertyGroup") {
+        let condition = Condition::parse(group.attribute("Condition").unwrap_or_default());
+        for property in group.children().filter(|n| n.is_element() && n.tag_name().name() == "ConfigurationType") {
+            types.push((condition.clone(), property.text().unwrap_or_default().trim().into()));
+        }
+    }
+    types
 }
 
 fn xml_options<'input>() -> roxmltree::ParsingOptions<'input> {
@@ -435,5 +515,98 @@ mod tests {
             inputs,
             [r"proj\P.vcxproj", r"shared\Shared.vcxitems", "Directory.Build.props", r"build\common.props"]
         );
+    }
+
+    #[test]
+    fn reads_clinclude_wildcards_removes_conditions_and_imports() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for file in [r"proj\include\a.h", r"proj\include\b.h", r"proj\debug.h", r"shared\shared.h"] {
+            write(&root.join(file), "");
+        }
+        write(
+            &root.join(r"shared\Shared.vcxitems"),
+            r#"<Project><ItemGroup><ClInclude Include="$(MSBuildThisFileDirectory)shared.h" /></ItemGroup></Project>"#,
+        );
+        let project_path = root.join(r"proj\P.vcxproj");
+        write(
+            &project_path,
+            r#"<Project>
+  <Import Project="..\shared\Shared.vcxitems" />
+  <ItemGroup>
+    <ClInclude Include="include\*.h" Exclude="include\b.h" />
+    <ClInclude Remove="include\b.h" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)'=='Debug'">
+    <ClInclude Include="debug.h" Condition="'$(Platform)'=='Win32'" />
+  </ItemGroup>
+  <ItemGroup Condition="exists('unknown')">
+    <ClInclude Include="include\b.h" />
+  </ItemGroup>
+</Project>"#,
+        );
+
+        let project = ProjectFile::load(&project_path, Some(root), Some(root)).unwrap();
+        let names = |profile: &Profile| {
+            let mut names: Vec<String> = project
+                .headers
+                .iter()
+                .filter(|header| header.applies(profile))
+                .map(|header| paths::relative_to(&header.path, root).unwrap().display().to_string())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            names(&Profile::new("Debug", "Win32")),
+            [r"proj\debug.h", r"proj\include\a.h", r"proj\include\b.h", r"shared\shared.h"]
+        );
+        assert_eq!(
+            names(&Profile::new("Release", "Win32")),
+            [r"proj\include\a.h", r"proj\include\b.h", r"shared\shared.h"]
+        );
+    }
+
+    #[test]
+    fn reads_configuration_type_with_overrides_and_imports() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // Evaluated before the project body: the project's own groups win over it.
+        write(
+            &root.join("Directory.Build.props"),
+            r#"<Project>
+  <PropertyGroup Condition="'$(Platform)'=='ARM'"><ConfigurationType>Makefile</ConfigurationType></PropertyGroup>
+</Project>"#,
+        );
+        // Evaluated after the project body: it wins.
+        write(
+            &root.join("Directory.Build.targets"),
+            r#"<Project>
+  <PropertyGroup Condition="'$(Platform)'=='ARM64'"><ConfigurationType>Makefile</ConfigurationType></PropertyGroup>
+</Project>"#,
+        );
+        write(
+            &root.join(r"shared\config.props"),
+            r#"<Project>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'"><ConfigurationType>DynamicLibrary</ConfigurationType></PropertyGroup>
+</Project>"#,
+        );
+        let project_path = root.join(r"proj\P.vcxproj");
+        write(
+            &project_path,
+            r#"<Project>
+  <PropertyGroup><ConfigurationType>StaticLibrary</ConfigurationType></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'"><ConfigurationType>Utility</ConfigurationType></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'"><ConfigurationType>Application</ConfigurationType></PropertyGroup>
+  <Import Project="..\shared\config.props" />
+</Project>"#,
+        );
+
+        let project = ProjectFile::load(&project_path, Some(root), Some(root)).unwrap();
+        assert_eq!(project.configuration_type(&Profile::new("Custom", "x64")), Some("StaticLibrary"));
+        assert_eq!(project.configuration_type(&Profile::new("Debug", "x64")), Some("Application"));
+        assert_eq!(project.configuration_type(&Profile::new("Release", "x64")), Some("DynamicLibrary"));
+        assert_eq!(project.configuration_type(&Profile::new("Debug", "ARM")), Some("Application"));
+        assert_eq!(project.configuration_type(&Profile::new("Debug", "ARM64")), Some("Makefile"));
     }
 }

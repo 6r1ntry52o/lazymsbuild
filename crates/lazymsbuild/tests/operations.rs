@@ -79,6 +79,22 @@ fn assert_success(output: &Output) {
     );
 }
 
+#[test]
+fn check_all_profiles_returns_one_report_per_configuration() {
+    let sb = Sandbox::new();
+    let output = sb.cli(&["check", "--all-profiles", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let reports: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let reports = reports.as_array().unwrap();
+    let expected: Vec<String> = sb.workspace().solution.profiles.iter().map(ToString::to_string).collect();
+    assert_eq!(reports.len(), expected.len());
+    assert_eq!(reports.iter().map(|report| report["profile"].as_str().unwrap()).collect::<Vec<_>>(), expected);
+    assert!(reports.iter().all(|report| report["projects"].is_array()));
+
+    let conflict = sb.cli(&["check", "--all-profiles", "--profile", "Debug|x64"]);
+    assert_eq!(conflict.status.code(), Some(2));
+}
+
 fn bytes(path: &Path) -> Option<Vec<u8>> {
     match std::fs::read(path) {
         Ok(value) => Some(value),
