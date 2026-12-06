@@ -365,6 +365,8 @@ mod tests {
         assert_eq!(first.project.as_deref(), Some(Path::new(r"C:\r\src\Util\Util (Legacy).vcxproj")));
         assert_eq!(first.entry.directory, r"C:\r\src\Util");
         assert_eq!(first.entry.arguments[1], "--target=x86_64-pc-windows-msvc");
+        assert_eq!(first.entry.arguments[2], "-ferror-limit=0");
+        assert_eq!(first.entry.arguments.iter().filter(|a| *a == "-ferror-limit=0").count(), 1);
         // The include directories do not exist on the test machine, so none are added.
         assert!(!first.entry.arguments.iter().any(|a| a.starts_with("/imsvc")));
         assert_eq!(x.complete_projects, [PathBuf::from(r"C:\r\src\Util\Util (Legacy).vcxproj")]);

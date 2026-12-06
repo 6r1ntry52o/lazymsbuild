@@ -26,7 +26,7 @@ Same solution, same configuration (Debug|x64):
 |---|---|---|
 | Files | 7 | 7 (the same 7) |
 | `arguments[0]` | `...\bin\Hostx64\x64\cl.exe` | the compiler MSBuild ran (`HostX86` or `HostX64`, see below) |
-| Only in A | `--target=x86_64-pc-windows-msvc`, `-ferror-limit=0`, and every `IncludePath` directory as `/I` | |
+| Only in A | every `IncludePath` directory as `/I` | |
 | Only in B | | `/ZI /JMC /nologo /diagnostics:column /sdl /Od /Gm- /RTC1 /GS /Zc:inline /Fo /Fd /FC /errorReport` |
 | PCH flags (`/Yu /Yc /Fp`) | kept | kept |
 
@@ -50,6 +50,10 @@ B entry:
   `i686-pc-windows-msvc`, `x64` is `x86_64-pc-windows-msvc`, `arm64` is `aarch64-pc-windows-msvc`,
   `arm` is `thumbv7-pc-windows-msvc`; `/arm64EC` gives `arm64ec-pc-windows-msvc`), unless the command
   already sets a target (clang-cl);
+- `-ferror-limit=0` immediately after `--target=<triple>` when it is added, or immediately after
+  the compiler when no target is added, to avoid clang's default limit of 20 errors. This matches
+  A and keeps clangd from stopping before reading the rest of a file; existing `-ferror-limit` or
+  `/clang:-ferror-limit` arguments are kept without adding another.
 - `/imsvc<dir>` for each `IncludePath` and `ExternalIncludePath` directory that exists, after the
   command's own options. clang-cl documents `/imsvc` as "add directory to system include search
   path, as if part of %INCLUDE%", which is exactly how cl.exe received them.

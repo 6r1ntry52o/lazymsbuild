@@ -3,12 +3,13 @@
 //! One cl.exe call may compile several sources (MSBuild batches every source with the same
 //! options, and with `/MP` all of them); each source gets its own entry with the same options.
 //!
-//! Two things cl.exe gets outside its command line are added, so a clang tool sees what the
+//! Three things cl.exe gets outside its command line are added, so a clang tool sees what the
 //! compiler saw (`docs/design.md`):
 //! - the target architecture, as `--target=<triple>` right after the compiler;
 //! - the `IncludePath` and `ExternalIncludePath` directories, which MSBuild passes in the
 //!   `INCLUDE` and `EXTERNAL_INCLUDE` environment variables, as `/imsvc<dir>` (clang-cl: "add
 //!   directory to system include search path, as if part of %INCLUDE%").
+//! - `-ferror-limit=0` right after the target (or compiler), unless already present.
 //!
 //! And `/Y-` after precompiled-header options, see [`disable_pch`], and `/WX-` after `/WX`, see
 //! [`disable_warnings_as_errors`].
@@ -171,6 +172,9 @@ pub fn entries(program: &str, args: &[String], context: &CompileContext<'_>, dir
     if let Some(triple) = target_triple(program, &compile, context.platform) {
         extra.push(format!("--target={triple}"));
     }
+    if !compile.iter().any(|arg| arg.starts_with("-ferror-limit") || arg.starts_with("/clang:-ferror-limit")) {
+        extra.push("-ferror-limit=0".to_string());
+    }
     let include_dirs = include_dirs(context, dirs);
 
     let directory = context.directory.to_string_lossy().into_owned();
@@ -329,6 +333,7 @@ mod tests {
             [
                 CL,
                 "--target=x86_64-pc-windows-msvc",
+                "-ferror-limit=0",
                 "/c",
                 "/Iinclude",
                 "/D",
@@ -360,7 +365,7 @@ mod tests {
         let e =
             entries(CL, &args(r"/c /Yupch.h /Fpx64\Debug\App.pch /EHsc main.cpp"), &context, &mut DirCache::default());
         let a = &e[0].arguments;
-        assert_eq!(a[3..6], ["/Yupch.h", "/Y-", r"/Fpx64\Debug\App.pch"], "{a:?}");
+        assert_eq!(a[4..7], ["/Yupch.h", "/Y-", r"/Fpx64\Debug\App.pch"], "{a:?}");
 
         let mut yc: Vec<String> = ["cl.exe", "-Ycpch.h", "pch.cpp"].map(String::from).into();
         disable_pch(&mut yc);
@@ -407,6 +412,32 @@ mod tests {
     }
 
     #[test]
+    fn error_limit_is_added_once_and_existing_limits_are_kept() {
+        let context = CompileContext::new(Path::new(r"C:\r"));
+
+        let e = entries(CL, &args("/c main.cpp"), &context, &mut DirCache::default());
+        assert_eq!(e[0].arguments.iter().filter(|a| *a == "-ferror-limit=0").count(), 1);
+        assert_eq!(e[0].arguments[1], "--target=x86_64-pc-windows-msvc");
+        assert_eq!(e[0].arguments[2], "-ferror-limit=0");
+
+        let no_target = entries("cl.exe", &args("/c main.cpp"), &context, &mut DirCache::default());
+        assert_eq!(no_target[0].arguments[1], "-ferror-limit=0");
+
+        for existing in ["-ferror-limit=20", "/clang:-ferror-limit=20"] {
+            let line = format!("/c {existing} main.cpp");
+            let e = entries(CL, &args(&line), &context, &mut DirCache::default());
+            assert!(!e[0].arguments.iter().any(|a| *a == "-ferror-limit=0"), "{existing}: {:?}", e[0].arguments);
+            assert_eq!(
+                e[0].arguments
+                    .iter()
+                    .filter(|a| a.starts_with("-ferror-limit") || a.starts_with("/clang:-ferror-limit"))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn target_triples() {
         let none: [String; 0] = [];
         assert_eq!(target_triple(r"C:\VS\bin\HostX64\x86\cl.exe", &none, None), Some("i686-pc-windows-msvc"));
@@ -441,12 +472,13 @@ mod tests {
         let a = &e[0].arguments;
         let vendor_text = paths::normalize(&vendor).to_string_lossy().into_owned();
         assert_eq!(a[1], "--target=i686-pc-windows-msvc", "from the platform, since cl.exe has no target directory");
+        assert_eq!(a[2], "-ferror-limit=0");
         assert_eq!(
             a.iter().filter(|x| x.starts_with("/imsvc")).count(),
             1,
             "deduplicated, missing dirs dropped: {a:?}"
         );
-        assert_eq!(a[3], format!("/imsvc{vendor_text}"));
+        assert_eq!(a[4], format!("/imsvc{vendor_text}"));
         assert_eq!(
             &a[a.len() - 3..],
             [paths::absolutize(root.path(), Path::new("a.c")).to_string_lossy().as_ref(), "/link", "/DEBUG"]

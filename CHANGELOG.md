@@ -34,6 +34,8 @@ events) carry a `format_version` and follow the same rules.
 
 ### Fixed
 
+- Build-time compile entries now add `-ferror-limit=0` like design-time entries, preventing clangd
+  from stopping at clang's default limit of 20 errors.
 - `status --all-solutions` now reports every solution when the repository contains several.
 - Design-time databases now omit entries from projects that the selected solution configuration
   does not build.
