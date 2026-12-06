@@ -153,7 +153,8 @@ clangd 自体は、本来のファイルを読みます。
 
 既定の `[clangd] index = "per-configuration"` では、`lazymsbuild init` と `switch` が clangd
 のユーザー `config.yaml` に印のある管理節を書きます。変更するのはこのリポジトリだけを対象とする
-`PathMatch` 節だけで、その前後の個人設定は保ちます。構成を替えたら clangd を再起動して、
+`PathMatch` 節だけで、その前後の個人設定は保ちます。管理する YAML 文書は末尾を `---` ではなく
+`...` にするので、後に続く個人設定も別の文書として正しく扱われます。構成を替えたら clangd を再起動して、
 選んだ構成の索引を開きます。`[clangd] index = "shared"` にすると管理節を消し、公開した
 `compile_commands.json` と以前と同じ共有索引を使います。
 

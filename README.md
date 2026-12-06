@@ -193,7 +193,8 @@ lazymsbuild user configuration directory. Set `LAZYMSBUILD_CLANGD_CONFIG` to the
 
 With the default `[clangd] index = "per-configuration"`, `lazymsbuild init` and `switch` maintain a
 marked block in clangd's user `config.yaml`. Only that repository's `PathMatch` section is changed;
-other user settings are preserved. Restart clangd after switching so it opens the selected
+other user settings are preserved. Each managed YAML document ends with `...` (not `---`), so a
+following human-written document is separate and valid. Restart clangd after switching so it opens the
 configuration's index. Set `[clangd] index = "shared"` to remove the managed block and use the
 published `compile_commands.json` with clangd's previous shared-index behaviour.
 

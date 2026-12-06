@@ -116,7 +116,7 @@ fn user_config_block_for(root: &Path, dir: Option<&Path>, external: bool) -> Str
     if external {
         block.push_str(&format!("  Remove: [{}]\n", REQUIRED_REMOVE.join(", ")));
     }
-    block.push_str("---\n");
+    block.push_str("...\n");
     block.push_str(&format!("# <<< lazymsbuild {root}\n"));
     block
 }
@@ -404,6 +404,30 @@ mod tests {
         let block = user_config_block(Path::new(r"C:\work\repo"));
         assert!(block.contains(r"PathMatch: C:/work/repo/.*"), "{block}");
         assert!(block.contains("Remove: [/Yu*, /Yc*, /Fp*]"));
+        assert!(block.contains("\n...\n# <<< lazymsbuild C:/work/repo\n"), "{block}");
+        assert!(!block.contains("\n---\n# <<< lazymsbuild "), "{block}");
+    }
+
+    #[test]
+    fn old_managed_block_end_marker_is_replaced_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.yaml");
+        let one = Path::new(r"C:\work\one");
+        let two = Path::new(r"C:\work\two");
+        let human = "user:\n  setting: unchanged\n";
+
+        let old_one = user_config_block_for(one, Some(Path::new("one")), false).replace("...\n", "---\n");
+        let old_two = user_config_block_for(two, Some(Path::new("two")), false).replace("...\n", "---\n");
+        let original = format!("{human}{old_one}{old_two}");
+        std::fs::write(&file, &original).unwrap();
+
+        assert!(set_managed_block(&file, one, Path::new("one-new"), false).unwrap());
+
+        let text = std::fs::read_to_string(&file).unwrap();
+        let new_one = user_config_block_for(one, Some(Path::new("one-new")), false);
+        let expected = format!("{human}{new_one}{old_two}");
+        assert_eq!(text.as_bytes(), expected.as_bytes());
+        assert_eq!(text.matches("# >>> lazymsbuild").count(), 2);
     }
 
     #[test]
