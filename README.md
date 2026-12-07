@@ -175,8 +175,9 @@ In the repository (repo-root mode, the default):
 file. A `compile_commands.json` or `.clangd` that is already tracked is never written.
 
 If nothing may be written into the repository, `lazymsbuild init --mode external` keeps the
-database in the state directory instead; then only editors configured with
-`--compile-commands-dir=$(lazymsbuild path --db)` use it, and clang-tidy does not find it.
+database in the state directory instead; clangd still finds it through the repository's block in
+`%LOCALAPPDATA%\clangd\config.yaml` (do not add `--compile-commands-dir`, which would override
+that block for every file of the window), and clang-tidy does not find it.
 
 Outside the repository:
 

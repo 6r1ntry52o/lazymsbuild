@@ -49,11 +49,13 @@ pub fn run(workspace: &mut Workspace, options: &Options, confirm: &mut dyn FnMut
     }
 
     if mode == OutputMode::External {
-        report.suggestions.push(format!(
-            "clangd: pass --compile-commands-dir={} (`lazymsbuild path --db` prints it)",
-            workspace.output_dir().display()
-        ));
         if workspace.config.clangd.index == crate::config::ClangdIndex::Shared {
+            // The per-configuration index names the database in config.yaml itself; a
+            // --compile-commands-dir would override it for every file of the window.
+            report.suggestions.push(format!(
+                "clangd: pass --compile-commands-dir={} (`lazymsbuild path --db` prints it)",
+                workspace.output_dir().display()
+            ));
             let block = clangd::user_config_block(&workspace.root);
             let target = workspace
                 .clangd_user_config()

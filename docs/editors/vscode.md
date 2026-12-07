@@ -67,13 +67,20 @@ the last build, however it was started, are also in `errors.txt` in the state di
 
 ## External mode
 
-With `lazymsbuild init --mode external`, tell clangd where the database is, in
-`.vscode/settings.json` (the path is what `lazymsbuild path --db` prints):
+With the default per-configuration index, `lazymsbuild init --mode external` writes the
+repository-specific block in `%LOCALAPPDATA%\clangd\config.yaml` itself: files below the
+repository read the active configuration's database, and each configuration keeps its own
+index. Nothing is needed in VS Code's settings.
+
+Do not put `--compile-commands-dir` in `clangd.arguments`. A command-line option is stronger
+than `config.yaml`: every file in the window would read that one database (other
+repositories of a multi-root workspace included), and the index would no longer follow the
+configuration.
+
+With `[clangd] index = "shared"`, add the block printed by `init` to `config.yaml` manually.
+Only when you cannot use `config.yaml` at all, and the window holds this one repository, give
+clangd the directory that `lazymsbuild path --db` prints:
 
 ```json
 { "clangd.arguments": ["--compile-commands-dir=C:\\Users\\you\\AppData\\Local\\lazymsbuild\\repo-1a2b3c4d\\active"] }
 ```
-
-With the default per-configuration index, `lazymsbuild init` writes the repository-specific
-block in `%LOCALAPPDATA%\clangd\config.yaml` itself. With `[clangd] index = "shared"`, add the
-block printed by `init` manually.

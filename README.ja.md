@@ -135,7 +135,7 @@ GUI では構成ごとの DB の状態（DB の有無・項目数・カバレッ
 
 `init` はこれらを `.git/info/exclude` に書きます。クローンごとのローカルな設定なので、追跡されているファイルは変わりません。既に追跡されている `compile_commands.json` や `.clangd` には書き込みません。
 
-リポジトリに何も置けない場合は、`lazymsbuild init --mode external` で DB を状態ディレクトリに置きます。その場合、DB を使えるのは `--compile-commands-dir=$(lazymsbuild path --db)` を設定したエディタだけで、clang-tidy は見つけられません。
+リポジトリに何も置けない場合は、`lazymsbuild init --mode external` で DB を状態ディレクトリに置きます。その場合も clangd は `%LOCALAPPDATA%\clangd\config.yaml` のリポジトリの節から DB を見つけます（`--compile-commands-dir` は足さないでください。窓の全ファイルでその節より優先されます）。clang-tidy は見つけられません。
 
 リポジトリの外:
 
