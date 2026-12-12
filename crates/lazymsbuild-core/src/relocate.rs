@@ -278,10 +278,17 @@ pub fn run(options: &Options) -> Result<Report> {
         redirect.apply(&mut settings);
     }
     let mut local = workspace::read_local_state(&to);
+    let mut changed = false;
+    // The mode asked for is the repository's from now on, over the one `init` chose.
+    if let Some(asked) = options.output_mode
+        && local.mode.is_some_and(|mode| mode != asked)
+    {
+        local.mode = Some(asked);
+        changed = true;
+    }
     let mode = local.mode.unwrap_or(settings.output.mode);
 
     // What was recorded under the old folder (external mode's published copy) is in the new one.
-    let mut changed = false;
     if moved.is_some() {
         let records = std::mem::take(&mut local.outputs);
         for (_, mut record) in records {
@@ -335,15 +342,40 @@ pub fn run(options: &Options) -> Result<Report> {
         fsutil::write_atomic(&file, json.as_bytes()).with_context(|| format!("cannot write {}", file.display()))?;
     }
 
-    // clangd's block for the repository names a configuration folder under the old place.
+    // clangd's block for the repository names a configuration folder under the old place. In
+    // external mode the block is how clangd finds the database at all: without one, the active
+    // configuration's is written (as `switch` writes it).
     let mut clangd_config = None;
-    if let Some(file) = options.clangd_user_config.clone().or_else(clangd::user_config_path)
-        && let Some(dir) = clangd::managed_block_dir(&file, &root)
-    {
-        let dir = paths::normalize(&dir);
-        let dir = paths::relative_to(&dir, &from).map(|rest| to.join(rest)).unwrap_or(dir);
-        if clangd::set_managed_block(&file, &root, &dir, mode == OutputMode::External)? {
-            clangd_config = Some(file);
+    if let Some(file) = options.clangd_user_config.clone().or_else(clangd::user_config_path) {
+        match clangd::managed_block_dir(&file, &root) {
+            Some(dir) => {
+                let dir = paths::normalize(&dir);
+                let dir = paths::relative_to(&dir, &from).map(|rest| to.join(rest)).unwrap_or(dir);
+                if clangd::set_managed_block(&file, &root, &dir, mode == OutputMode::External)? {
+                    clangd_config = Some(file);
+                }
+            }
+            None if mode == OutputMode::External => {
+                let written = workspace::Workspace::open(&workspace::OpenOptions {
+                    start: start.clone(),
+                    solution: None,
+                    state_root: Some(state_root.clone()),
+                    user_config_dir: options.user_config_dir.clone(),
+                    clangd_user_config: Some(file.clone()),
+                })
+                .and_then(|opened| {
+                    let profile = opened.active_profile()?;
+                    crate::engine::sync_clangd_config(&opened, &profile)
+                });
+                match written {
+                    Ok(written) => clangd_config = written,
+                    Err(err) => warnings.push(format!(
+                        "clangd has no configuration block for {} ({err:#}); `lazymsbuild switch` writes it",
+                        root.display()
+                    )),
+                }
+            }
+            None => {}
         }
     }
 
@@ -472,6 +504,15 @@ mod tests {
         /// State as a build in repo-root mode leaves it: a configuration's database and index, and
         /// the database published into the repository.
         fn old_state(&self) -> PathBuf {
+            let state = self.old_state_without_clangd();
+            let profile = state.join("profiles").join("App-12345678").join("Debug_x64");
+            clangd::set_managed_block(&self.clangd, &self.root, &profile, false).unwrap();
+            state
+        }
+
+        /// The same, as `sync` leaves it before any `switch`: clangd has no block for the
+        /// repository (it finds the published database in the repository).
+        fn old_state_without_clangd(&self) -> PathBuf {
             let state = self.default_dir();
             let profile = state.join("profiles").join("App-12345678").join("Debug_x64");
             std::fs::create_dir_all(profile.join(".cache").join("clangd").join("index")).unwrap();
@@ -491,9 +532,41 @@ mod tests {
                 },
             );
             std::fs::write(state.join("state.json"), serde_json::to_string_pretty(&local).unwrap()).unwrap();
-            clangd::set_managed_block(&self.clangd, &self.root, &profile, false).unwrap();
             state
         }
+    }
+
+    #[test]
+    fn without_a_clangd_block_external_mode_writes_the_active_configurations() {
+        let f = Fixture::new();
+        std::fs::write(
+            f.root.join("App.sln"),
+            "Microsoft Visual Studio Solution File, Format Version 12.00\nGlobal\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\n\t\tDebug|x64 = Debug|x64\n\tEndGlobalSection\nEndGlobal\n",
+        )
+        .unwrap();
+        f.old_state_without_clangd();
+        let new = f.base.join("tool");
+        let report = run(&f.owned(&new)).unwrap();
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert!(report.clangd_config.is_some());
+        let dir = clangd::managed_block_dir(&f.clangd, &f.root).unwrap();
+        assert!(paths::relative_to(&dir, &new).is_some(), "{}", dir.display());
+        assert!(dir.ends_with("Debug_x64"), "{}", dir.display());
+        assert!(std::fs::read_to_string(&f.clangd).unwrap().contains("Remove:"));
+    }
+
+    #[test]
+    fn the_mode_asked_for_wins_over_the_one_init_chose() {
+        let f = Fixture::new();
+        let old = f.old_state();
+        let mut local = workspace::read_local_state(&old);
+        local.mode = Some(OutputMode::RepoRoot);
+        std::fs::write(old.join("state.json"), serde_json::to_string_pretty(&local).unwrap()).unwrap();
+        let new = f.base.join("tool");
+        let report = run(&f.owned(&new)).unwrap();
+        assert_eq!(report.mode, OutputMode::External);
+        assert_eq!(workspace::read_local_state(&new).mode, Some(OutputMode::External));
+        assert!(!f.root.join("compile_commands.json").exists());
     }
 
     #[test]

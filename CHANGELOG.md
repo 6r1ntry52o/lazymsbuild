@@ -26,7 +26,8 @@ events) carry a `format_version` and follow the same rules.
   repoprobe's), moving what is there (across drives too), and remembers it in a redirect
   (`redirects\<repo>-<hash>.json`) that every run reads. The redirect can carry the output mode and
   the binary log the folder's owner needs; in external mode relocate removes the databases
-  lazymsbuild had published into the repository. `path --json` reports `redirect`.
+  lazymsbuild had published into the repository and makes sure clangd's block names the active
+  configuration. `--mode` becomes the repository's mode. `path --json` reports `redirect`.
 - `build.binlog_place = "configuration"`: the newest build of each configuration keeps its binary
   log as `build.binlog` in the configuration's folder. `build --json` and `status.json` report
   `binlog`.

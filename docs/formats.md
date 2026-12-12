@@ -67,13 +67,15 @@ then writes the redirect, `%LOCALAPPDATA%\lazymsbuild\redirects\<repo>-<hash>.js
 ```
 
 `output_mode` and `binlog` (`build.keep_binlog` with `build.binlog_place`) are what the folder's
-owner needs; they apply over the configuration files, and `init --mode` still decides for the
-repository. When the redirect's folder's parent does not exist (a drive that is not connected),
+owner needs; they apply over the configuration files. relocate's `--mode` also becomes the
+repository's mode, over the one `init --mode` chose (a later `init --mode` decides again). When the redirect's folder's parent does not exist (a drive that is not connected),
 lazymsbuild stops with an error instead of starting over in the default place;
 `relocate --default` still works then and forgets the folder.
 
 After the move, relocate puts right what named the old place: clangd's managed block points at the
-same configuration folder under the new one, and in external mode the databases lazymsbuild had
+same configuration folder under the new one (in external mode, a repository without a block gets
+the active configuration's, as `switch` writes it: clangd finds the database only through the
+block), and in external mode the databases lazymsbuild had
 published into the repository are removed (not one that changed since lazymsbuild wrote it, or
 that Git tracks). `--json` prints:
 
