@@ -41,6 +41,7 @@
         },
         "english": { "description": "English messages from MSBuild and the compiler.", "type": "boolean", "default": true },
         "keep_binlog": { "description": "Also write a binary log (-bl) of each build.", "type": "boolean", "default": false },
+        "binlog_place": { "description": "Where the binary log goes: logs (next to each build log, pruned with the logs) or configuration (build.binlog in the configuration's folder, the newest build of each).", "enum": ["logs", "configuration"], "default": "logs" },
         "code_page": { "description": "Code page of build output that is not UTF-8; 0 is the OEM code page.", "type": "integer", "minimum": 0, "default": 0 }
       }
     },

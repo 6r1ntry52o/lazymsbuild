@@ -26,6 +26,7 @@ pub mod init;
 pub mod lock;
 pub mod msbuild;
 pub mod paths;
+pub mod relocate;
 pub mod solution;
 pub mod status;
 pub mod store;

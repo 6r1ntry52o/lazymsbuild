@@ -95,6 +95,8 @@ pub struct Outcome {
     pub publish_needs_force: bool,
     pub notes: Vec<String>,
     pub log: Option<PathBuf>,
+    /// The binary log this build wrote (`build.keep_binlog`).
+    pub binlog: Option<PathBuf>,
 }
 
 impl Outcome {
@@ -283,6 +285,7 @@ pub async fn build(
         started_at: Some(started_at.clone()),
         pid: Some(std::process::id()),
         log: Some(log_path.display().to_string()),
+        binlog: binlog_path(workspace, profile, &stamp).map(|path| path.display().to_string()),
         db: status::read(&workspace.status_path()).and_then(|s| s.db),
         ..Default::default()
     };
@@ -303,7 +306,10 @@ pub async fn build(
     };
     std::fs::create_dir_all(workspace.tmp_dir())?;
     let events_path = workspace.tmp_dir().join(format!("events-{stamp}.jsonl"));
-    let binlog = workspace.config.build.keep_binlog.then(|| workspace.logs_dir().join(format!("{stamp}.binlog")));
+    let binlog = binlog_path(workspace, profile, &stamp);
+    if let Some(dir) = binlog.as_deref().and_then(Path::parent) {
+        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    }
     let args = invoke::build_args(&BuildArgs {
         solution: &workspace.solution.path,
         target: target_name.as_deref(),
@@ -383,6 +389,7 @@ pub async fn build(
         publish_needs_force: false,
         notes,
         log: Some(log_path.clone()),
+        binlog: binlog.clone(),
     };
 
     if request.verb != Verb::Clean
@@ -418,8 +425,19 @@ pub async fn build(
     run.status.state = state;
     run.status.finished_at = Some(time::now());
     run.write_status()?;
-    prune(&workspace.logs_dir(), "", workspace.config.logs.keep.max(1) * if binlog.is_some() { 2 } else { 1 });
+    let binlogs_in_logs = binlog.as_deref().is_some_and(|b| b.parent() == Some(workspace.logs_dir().as_path()));
+    prune(&workspace.logs_dir(), "", workspace.config.logs.keep.max(1) * if binlogs_in_logs { 2 } else { 1 });
     Ok(outcome)
+}
+
+/// Where a build of `profile` keeps its binary log, if it keeps one (`build.keep_binlog`,
+/// `build.binlog_place`).
+pub fn binlog_path(workspace: &Workspace, profile: &Profile, stamp: &str) -> Option<PathBuf> {
+    use crate::config::BinlogPlace;
+    workspace.config.build.keep_binlog.then(|| match workspace.config.build.binlog_place {
+        BinlogPlace::Logs => workspace.logs_dir().join(format!("{stamp}.binlog")),
+        BinlogPlace::Configuration => workspace.profile_dir(profile).join("build.binlog"),
+    })
 }
 
 fn state_name(state: State) -> &'static str {
@@ -555,6 +573,7 @@ pub async fn sync(
         publish_needs_force: false,
         notes: Vec::new(),
         log: Some(log_path.clone()),
+        binlog: None,
     };
     let result = if exit.cancelled {
         outcome.state = State::Cancelled;

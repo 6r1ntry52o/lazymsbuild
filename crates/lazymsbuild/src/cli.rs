@@ -63,6 +63,8 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Print where lazymsbuild keeps things
     Path(PathArgs),
+    /// Keep this repository's state in another folder (moving what is there), or back in the default place
+    Relocate(RelocateArgs),
     /// Print a shell completion script
     Completions(CompletionsArgs),
 }
@@ -86,6 +88,41 @@ pub struct InitArgs {
 pub enum ModeArg {
     RepoRoot,
     External,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum BinlogArg {
+    /// Next to each build log, pruned with the logs
+    Logs,
+    /// The newest build of each configuration, in its folder (build.binlog)
+    Configuration,
+}
+
+#[derive(Debug, Args)]
+pub struct RelocateArgs {
+    /// The folder to keep this repository's state in (it must be new or empty, unless --no-move)
+    #[arg(long, value_name = "DIR", required_unless_present = "default", conflicts_with = "default")]
+    pub state_dir: Option<PathBuf>,
+
+    /// Back to the default place (%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>), forgetting the other folder
+    #[arg(long)]
+    pub default: bool,
+
+    /// The output mode the folder's owner needs (applies over the configuration files)
+    #[arg(long, value_enum, requires = "state_dir")]
+    pub mode: Option<ModeArg>,
+
+    /// Keep a binary log of each build, there (applies over the configuration files)
+    #[arg(long, value_enum, requires = "state_dir")]
+    pub binlog: Option<BinlogArg>,
+
+    /// The tool that asks for the folder, recorded with it
+    #[arg(long, value_name = "NAME", requires = "state_dir")]
+    pub owner: Option<String>,
+
+    /// Point at the folder as it is: move nothing, leave the current folder alone
+    #[arg(long, requires = "state_dir")]
+    pub no_move: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

@@ -19,8 +19,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::cli::{
-    BuildArgs, CheckArgs, CompletionsArgs, DoctorArgs, Global, IgnoreArg, InitArgs, ModeArg, PathArgs, StatusArgs,
-    SwitchArgs, SyncArgs,
+    BinlogArg, BuildArgs, CheckArgs, CompletionsArgs, DoctorArgs, Global, IgnoreArg, InitArgs, ModeArg, PathArgs,
+    RelocateArgs, StatusArgs, SwitchArgs, SyncArgs,
 };
 use crate::style::{self, say};
 
@@ -217,6 +217,7 @@ fn outcome_json(workspace: &Workspace, profile: &Profile, outcome: &Outcome, sta
         "publish_error": outcome.publish_error,
         "notes": outcome.notes,
         "log": outcome.log,
+        "binlog": outcome.binlog,
     })
 }
 
@@ -678,6 +679,7 @@ pub fn path(global: &Global, args: &PathArgs) -> Result<i32> {
             "db": workspace.output_dir(),
             "db_file": workspace.output_path(),
             "state": workspace.state_dir,
+            "redirect": workspace.redirect,
             "status": workspace.status_path(),
             "errors": workspace.errors_path(),
             "config": config::user_config_dir(),
@@ -688,6 +690,9 @@ pub fn path(global: &Global, args: &PathArgs) -> Result<i32> {
         say!("mode      {}", init::mode_name(workspace.output_mode()));
         say!("db        {}", workspace.output_path().display());
         say!("state     {}", workspace.state_dir.display());
+        if let Some(redirect) = &workspace.redirect {
+            say!("redirect  {}", redirect.display());
+        }
         if let Some(dir) = config::user_config_dir() {
             say!("config    {}", dir.join(config::USER_FILE).display());
         }
@@ -701,6 +706,68 @@ fn print_path_value(global: &Global, key: &str, path: &std::path::Path) {
     } else {
         say!("{}", path.display());
     }
+}
+
+// --- relocate ---------------------------------------------------------------------------------
+
+pub fn relocate(global: &Global, args: &RelocateArgs) -> Result<i32> {
+    use lazymsbuild_core::config::BinlogPlace;
+    use lazymsbuild_core::relocate::{self, Target};
+    let target = match &args.state_dir {
+        Some(dir) => Target::Dir(dir.clone()),
+        None => Target::Default,
+    };
+    let options = relocate::Options {
+        owner: args.owner.clone(),
+        output_mode: args.mode.map(|m| match m {
+            ModeArg::RepoRoot => OutputMode::RepoRoot,
+            ModeArg::External => OutputMode::External,
+        }),
+        binlog: args.binlog.map(|b| match b {
+            BinlogArg::Logs => BinlogPlace::Logs,
+            BinlogArg::Configuration => BinlogPlace::Configuration,
+        }),
+        no_move: args.no_move,
+        ..relocate::Options::new(start_dir(global)?, target)
+    };
+    let report = relocate::run(&options)?;
+    if global.json {
+        print_json(&json!({
+            "format_version": 1,
+            "root": report.root,
+            "from": report.from,
+            "to": report.to,
+            "moved": report.moved,
+            "redirect": report.redirect,
+            "mode": init::mode_name(report.mode),
+            "removed_outputs": report.removed_outputs,
+            "kept_outputs": report.kept_outputs,
+            "clangd_config": report.clangd_config,
+            "warnings": report.warnings,
+        }));
+        return Ok(0);
+    }
+    match report.moved {
+        Some(how) => say!("{} moved {} -> {} ({how})", style::green("✔"), report.from.display(), report.to.display()),
+        None => say!("{} state in {}", style::green("✔"), report.to.display()),
+    }
+    if let Some(redirect) = &report.redirect {
+        say!("  redirect {}", redirect.display());
+    }
+    say!("  mode     {}", init::mode_name(report.mode));
+    for path in &report.removed_outputs {
+        say!("{} removed {} (published into the repository)", style::green("✔"), path.display());
+    }
+    for kept in &report.kept_outputs {
+        say!("{} left {}: {}", style::yellow("!"), kept.path.display(), kept.reason);
+    }
+    if let Some(file) = &report.clangd_config {
+        say!("{} updated {}", style::green("✔"), file.display());
+    }
+    for warning in &report.warnings {
+        eprintln!("{} {warning}", style::yellow("warning:"));
+    }
+    Ok(0)
 }
 
 // --- completions ------------------------------------------------------------------------------

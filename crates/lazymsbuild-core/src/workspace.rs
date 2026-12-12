@@ -1,7 +1,8 @@
 //! The workspace: one solution, the repository it lives in, the settings that apply, and where
 //! lazymsbuild keeps its state for it.
 //!
-//! State lives outside the repository, in `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\`:
+//! State lives outside the repository, in `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>\`, or in the
+//! folder a redirect names (`lazymsbuild relocate`, [`crate::relocate`]):
 //!
 //! ```text
 //! active\compile_commands.json        external mode only
@@ -9,6 +10,8 @@
 //!   <Config>_<Platform>\
 //!     compile_commands.json           the configuration's database (the master copy)
 //!     meta.json                       entry -> project, source (A/B), times, last build
+//!     build.binlog                    the newest build's binary log (`build.binlog_place`)
+//!     .cache\clangd\index\            clangd's index of the database (clangd writes it)
 //! status.json                          what the build is doing (docs/formats.md)
 //! errors.txt                           errors and warnings of the last build, MSVC format
 //! logs\<stamp>.log                     build logs (the newest `logs.keep`)
@@ -106,8 +109,10 @@ pub struct Workspace {
     pub config: Config,
     pub config_files: Vec<PathBuf>,
     pub warnings: Vec<String>,
-    /// `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>`.
+    /// `%LOCALAPPDATA%\lazymsbuild\<repo>-<hash>`, or the folder the redirect names.
     pub state_dir: PathBuf,
+    /// The redirect file that named `state_dir`, if one did.
+    pub redirect: Option<PathBuf>,
     pub local: LocalState,
     clangd_user_config: Option<PathBuf>,
 }
@@ -152,16 +157,22 @@ impl Workspace {
             config::load(user_dir, Some(&root))?
         };
 
-        let state_dir = state_dir_for(&state_root, &root);
+        let place = crate::relocate::place(&state_root, &root)?;
+        let mut config = loaded.config;
+        if let Some((_, redirect)) = &place.redirect {
+            redirect.apply(&mut config);
+        }
+        let state_dir = place.dir;
         let local = read_local_state(&state_dir);
         Ok(Workspace {
             solution,
             root,
             in_git,
-            config: loaded.config,
+            config,
             config_files: loaded.files,
             warnings: loaded.warnings,
             state_dir,
+            redirect: place.redirect.map(|(file, _)| file),
             local,
             clangd_user_config: options.clangd_user_config.clone().or_else(crate::clangd::user_config_path),
         })
@@ -199,7 +210,9 @@ impl Workspace {
                     Some(state_root) => state_root.clone(),
                     None => config::state_root()?,
                 };
-                read_local_state(&state_dir_for(&state_root, root)).last_solution.and_then(|last| position(&last))
+                read_local_state(&crate::relocate::dir_for_reading(&state_root, root))
+                    .last_solution
+                    .and_then(|last| position(&last))
             }
             None => None,
         };
@@ -375,7 +388,6 @@ impl Workspace {
     }
 }
 
-/// `<state root>\<repo name>-<hash of the root path>`.
 /// Debug on the platform of `arch` (a Rust `target_arch`), then any configuration on it, then
 /// the first.
 fn preferred_profile<'a>(profiles: &'a [Profile], arch: &str) -> Option<&'a Profile> {
@@ -393,12 +405,20 @@ fn preferred_profile<'a>(profiles: &'a [Profile], arch: &str) -> Option<&'a Prof
         .or_else(|| profiles.first())
 }
 
+/// The default state directory of the repository at `root`: `<state root>\<repo name>-<hash of the
+/// root path>` (a redirect may name another, [`crate::relocate::place`]).
 pub fn state_dir_for(state_root: &Path, root: &Path) -> PathBuf {
-    let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "root".into());
-    state_root.join(format!("{}-{}", paths::file_name_safe(&name), paths::hash8(&paths::key(root))))
+    state_root.join(state_name(root))
 }
 
-fn read_local_state(state_dir: &Path) -> LocalState {
+/// `<repo name>-<hash of the root path>`.
+pub fn state_name(root: &Path) -> String {
+    let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "root".into());
+    format!("{}-{}", paths::file_name_safe(&name), paths::hash8(&paths::key(root)))
+}
+
+/// `state.json` of a state directory; the defaults when there is none or it cannot be read.
+pub fn read_local_state(state_dir: &Path) -> LocalState {
     let path = state_dir.join("state.json");
     std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
@@ -407,7 +427,7 @@ fn read_local_state(state_dir: &Path) -> LocalState {
 /// than the repository root was found, any solution of the repository. A solution in the directory
 /// being worked in goes before one remembered elsewhere.
 fn remembered_solution(state_root: &Path, root: &Path, found: &[PathBuf]) -> Option<PathBuf> {
-    let last = read_local_state(&state_dir_for(state_root, root)).last_solution?;
+    let last = read_local_state(&crate::relocate::dir_for_reading(state_root, root)).last_solution?;
     let has = |list: &[PathBuf]| list.iter().any(|f| paths::same(f, &last));
     let at_root = found.iter().all(|f| f.parent().is_some_and(|dir| paths::same(dir, root)));
     (has(found) || (at_root && has(&solution::find_in_repository(root)))).then_some(last)
@@ -547,5 +567,34 @@ mod tests {
         assert!(!old_meta.exists());
         assert_eq!(std::fs::read(workspace.profile_db_path(&profile)).unwrap(), b"database");
         assert_eq!(std::fs::read(workspace.profile_meta_path(&profile)).unwrap(), b"metadata");
+    }
+
+    #[test]
+    fn a_redirect_moves_the_state_and_brings_what_its_owner_needs() {
+        use crate::relocate::{Options, Target};
+        let repo = Repo::new(&["A.sln"]);
+        let target = repo.root.parent().unwrap().join("tool").join("repos").join("A-123456").join("compdb");
+        let options = Options {
+            state_root: Some(repo.state.clone()),
+            user_config_dir: Some(repo.config.clone()),
+            clangd_user_config: Some(repo.config.join("clangd").join("config.yaml")),
+            output_mode: Some(OutputMode::External),
+            binlog: Some(config::BinlogPlace::Configuration),
+            owner: Some("repoprobe".into()),
+            ..Options::new(repo.root.clone(), Target::Dir(target.clone()))
+        };
+        crate::relocate::run(&options).unwrap();
+
+        let workspace = Workspace::open(&repo.options("", Some("A.sln"))).unwrap();
+        assert!(paths::same(&workspace.state_dir, &target));
+        assert!(workspace.redirect.is_some());
+        assert_eq!(workspace.output_mode(), OutputMode::External);
+        assert!(paths::relative_to(&workspace.output_path(), &target).is_some());
+        let profile = Profile::new("Debug", "x64");
+        assert!(paths::relative_to(&workspace.profile_dir(&profile), &target).is_some());
+        assert_eq!(
+            crate::engine::binlog_path(&workspace, &profile, "stamp"),
+            Some(workspace.profile_dir(&profile).join("build.binlog"))
+        );
     }
 }

@@ -66,6 +66,9 @@ pub struct Status {
     pub pid: Option<u32>,
     /// The build's log file.
     pub log: Option<String>,
+    /// The build's binary log (`build.keep_binlog`); absent when it keeps none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binlog: Option<String>,
     pub db: Option<DbStatus>,
 }
 
@@ -84,6 +87,7 @@ impl Default for Status {
             warnings: 0,
             pid: None,
             log: None,
+            binlog: None,
             db: None,
         }
     }

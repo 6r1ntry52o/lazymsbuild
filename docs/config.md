@@ -58,7 +58,8 @@ build = ["b", "f7"]
 | `verbosity` | string | `"minimal"` | MSBuild's console verbosity in the log: `quiet`, `minimal`, `normal`, `detailed`, `diagnostic` |
 | `extra_args` | array of strings | `[]` | Added to every MSBuild command line. No argument may contain `"` (MSBuild does not read `\"`) |
 | `english` | boolean | `true` | English messages: `DOTNET_CLI_UI_LANGUAGE=en-US` for MSBuild, `VSLANG=1033` for the compiler and linker (which use it only when their English resources are installed). Errors are found by their codes either way |
-| `keep_binlog` | boolean | `false` | Also write a binary log (`-bl`) next to each build log, for MSBuild Structured Log Viewer |
+| `keep_binlog` | boolean | `false` | Also write a binary log (`-bl`) of each build, for MSBuild Structured Log Viewer |
+| `binlog_place` | `"logs"` or `"configuration"` | `"logs"` | Where the binary log goes: `logs` = next to each build log (`logs\<stamp>.binlog`, pruned with the logs); `configuration` = `build.binlog` in the configuration's folder (`profiles\<solution>-<hash>\<Config>_<Platform>\`), the newest build of each configuration |
 | `code_page` | integer | `0` | Code page of build output that is not UTF-8; `0` is the OEM code page, which MSBuild writes in |
 
 ### `[extractor]`

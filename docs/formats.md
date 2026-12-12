@@ -28,6 +28,7 @@ Where things are, so that an editor never computes lazymsbuild's directories its
   "db": "C:\\src\\repo",
   "db_file": "C:\\src\\repo\\compile_commands.json",
   "state": "C:\\Users\\you\\AppData\\Local\\lazymsbuild\\repo-1a2b3c4d",
+  "redirect": null,
   "status": "C:\\Users\\you\\AppData\\Local\\lazymsbuild\\repo-1a2b3c4d\\status.json",
   "errors": "C:\\Users\\you\\AppData\\Local\\lazymsbuild\\repo-1a2b3c4d\\errors.txt",
   "config": "C:\\Users\\you\\AppData\\Roaming\\lazymsbuild"
@@ -35,7 +36,65 @@ Where things are, so that an editor never computes lazymsbuild's directories its
 ```
 
 All of them take `-C <dir>` to ask about another directory's project. With several solutions in a
-repository, the one used last is chosen.
+repository, the one used last is chosen. `redirect` is the redirect file when the state is in
+another folder (below), otherwise `null`.
+
+## `lazymsbuild relocate` and the redirect
+
+A tool that keeps everything it makes for a repository in one folder of its own moves
+lazymsbuild's state for the repository there:
+
+```
+lazymsbuild -C <repo> relocate --state-dir <DIR> [--mode external] [--binlog configuration] [--owner <name>] [--no-move]
+lazymsbuild -C <repo> relocate --default
+```
+
+It needs a Git repository (the state is per repository root). It refuses while a build or sync
+holds `build.lock`, and moves only into a new or empty folder (`--no-move` points at a folder as it
+is, and leaves the current one alone). Across volumes it copies, then removes the old folder. It
+then writes the redirect, `%LOCALAPPDATA%\lazymsbuild\redirects\<repo>-<hash>.json` (under
+`%LAZYMSBUILD_STATE_DIR%` when that is set), which every later run reads:
+
+```json
+{
+  "format_version": 1,
+  "root": "C:\\src\\repo",
+  "state_dir": "D:\\repoprobe\\repos\\repo-3f9c2a\\compdb",
+  "owner": "repoprobe",
+  "output_mode": "external",
+  "binlog": "configuration"
+}
+```
+
+`output_mode` and `binlog` (`build.keep_binlog` with `build.binlog_place`) are what the folder's
+owner needs; they apply over the configuration files, and `init --mode` still decides for the
+repository. When the redirect's folder's parent does not exist (a drive that is not connected),
+lazymsbuild stops with an error instead of starting over in the default place;
+`relocate --default` still works then and forgets the folder.
+
+After the move, relocate puts right what named the old place: clangd's managed block points at the
+same configuration folder under the new one, and in external mode the databases lazymsbuild had
+published into the repository are removed (not one that changed since lazymsbuild wrote it, or
+that Git tracks). `--json` prints:
+
+```json
+{
+  "format_version": 1,
+  "root": "C:\\src\\repo",
+  "from": "C:\\Users\\you\\AppData\\Local\\lazymsbuild\\repo-1a2b3c4d",
+  "to": "D:\\repoprobe\\repos\\repo-3f9c2a\\compdb",
+  "moved": "rename",
+  "redirect": "C:\\Users\\you\\AppData\\Local\\lazymsbuild\\redirects\\repo-1a2b3c4d.json",
+  "mode": "external",
+  "removed_outputs": ["C:\\src\\repo\\compile_commands.json"],
+  "kept_outputs": [],
+  "clangd_config": "C:\\Users\\you\\AppData\\Local\\clangd\\config.yaml",
+  "warnings": []
+}
+```
+
+`moved` is `rename`, `copy`, or `null` when nothing moved (already there, nothing to move, or
+`--no-move`). Running it again with the same folder changes nothing.
 
 ## `sync --json` and `build --json`
 
@@ -60,7 +119,7 @@ The completed operation has these fields:
 the command, or `null`. `published` says whether this operation wrote the published
 `compile_commands.json`; deliberately not publishing with `--keep-active` is not an error and
 leaves `publish_error` as `null`. The output also includes diagnostics, errors and warnings, notes,
-and the log path.
+the log path, and `binlog`: the binary log the build wrote (`build.keep_binlog`), or `null`.
 
 ## `status.json`
 

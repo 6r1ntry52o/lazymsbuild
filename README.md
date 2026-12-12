@@ -151,6 +151,7 @@ configured editor.
 | `lazymsbuild status [--all-solutions]` | Show every configuration's database state without switching |
 | `lazymsbuild doctor [--report]` | Is everything in place for clangd? (`--report` masks paths, for issues) |
 | `lazymsbuild path [--db\|--state\|--config]` | Where things are (editors call this instead of computing paths) |
+| `lazymsbuild relocate --state-dir DIR [--mode external] [--binlog configuration] [--owner N] [--no-move]` or `relocate --default` | Keep the repository's state in another folder (a tool's own), moving what is there ([formats](docs/formats.md#lazymsbuild-relocate-and-the-redirect)) |
 | `lazymsbuild completions <shell>` | Shell completion script (powershell, bash, zsh, fish, elvish) |
 
 Common options: `--json` (machine-readable output), `-C <dir>` (as `git -C`), `--solution <file>`

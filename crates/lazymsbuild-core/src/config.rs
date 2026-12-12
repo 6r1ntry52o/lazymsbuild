@@ -62,10 +62,23 @@ pub struct BuildConfig {
     pub extra_args: Vec<String>,
     /// Ask MSBuild and the compiler for English messages (`DOTNET_CLI_UI_LANGUAGE=en-US`, `VSLANG=1033`).
     pub english: bool,
-    /// Keep a binary log (`-bl`) of each build next to its text log.
+    /// Keep a binary log (`-bl`) of each build.
     pub keep_binlog: bool,
+    /// Where the binary log goes: next to each build log, or the newest one per configuration.
+    pub binlog_place: BinlogPlace,
     /// Code page of build output that is not UTF-8. 0: the OEM code page, which MSBuild writes in.
     pub code_page: u32,
+}
+
+/// Where a kept binary log goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BinlogPlace {
+    /// `logs\<stamp>.binlog`, next to the build's text log, pruned with the logs.
+    #[default]
+    Logs,
+    /// `<configuration folder>\build.binlog`: the newest build of each configuration, overwritten.
+    Configuration,
 }
 
 impl Default for BuildConfig {
@@ -78,6 +91,7 @@ impl Default for BuildConfig {
             extra_args: Vec::new(),
             english: true,
             keep_binlog: false,
+            binlog_place: BinlogPlace::Logs,
             code_page: 0,
         }
     }

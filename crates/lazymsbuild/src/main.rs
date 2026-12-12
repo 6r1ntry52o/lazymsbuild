@@ -31,6 +31,7 @@ fn main() {
             Some(Command::Status(args)) => commands::status(global, args),
             Some(Command::Doctor(args)) => commands::doctor(global, args),
             Some(Command::Path(args)) => commands::path(global, args),
+            Some(Command::Relocate(args)) => commands::relocate(global, args),
             Some(Command::Completions(args)) => commands::completions(args),
         }
     });
