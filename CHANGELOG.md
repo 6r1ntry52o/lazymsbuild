@@ -9,9 +9,12 @@ events) carry a `format_version` and follow the same rules.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
-- A Windows GUI (`lazymsbuild-gui`) for switching configurations and running build operations.
+- A Windows GUI (`lazymsbuild-gui`) for switching configurations and running build operations, in
+  English and Japanese.
 - Per-configuration compilation database directories and retained clangd background indexes.
 - `lazymsbuild switch` and `lazymsbuild status`, with `--all-solutions` status and JSON output.
 - Managed repository-specific clangd user configuration blocks for `[clangd] index =
@@ -36,6 +39,9 @@ events) carry a `format_version` and follow the same rules.
 
 - Profile databases and metadata now live under a directory for each configuration; existing flat
   state files are renamed in place.
+- With the per-configuration index, `init` no longer suggests `--compile-commands-dir` for external
+  mode: clangd finds the database through its `config.yaml`, and the option would override that for
+  every file of the window. Remove it from `clangd.arguments` if you added it.
 - `doctor` checks that clangd's managed block points at the active configuration. Set `[clangd]
   index = "shared"` to retain the previous published-database index behaviour.
 - In `sync --json` and `build --json`, `profile` is the configuration the command worked on, and
@@ -131,7 +137,8 @@ events) carry a `format_version` and follow the same rules.
   licenses, and cargo-binstall metadata.
 - `README.ja.md`.
 
-[Unreleased]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/6r1ntry52o/lazymsbuild/releases/tag/v0.1.0

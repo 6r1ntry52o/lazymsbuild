@@ -435,7 +435,8 @@ mod tests {
     #[test]
     fn reports_project_items_using_the_mapped_project_profile() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        // In full: %TEMP% can be an 8.3 short name, and the report has the long one.
+        let root = paths::normalize(dir.path());
         write(
             &root.join("Test.sln"),
             r#"Microsoft Visual Studio Solution File, Format Version 12.00
@@ -478,7 +479,7 @@ EndGlobal
         );
 
         let workspace = Workspace::open(&OpenOptions {
-            start: root.to_path_buf(),
+            start: root.clone(),
             solution: Some(root.join("Test.sln")),
             state_root: Some(root.join("state")),
             user_config_dir: Some(root.join("config")),
