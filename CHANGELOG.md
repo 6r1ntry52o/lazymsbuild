@@ -9,7 +9,10 @@ events) carry a `format_version` and follow the same rules.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-13
+## [0.2.1] - 2026-12-14
+
+The first release since 0.1.2: 0.2.0 was tagged, but its release build stopped before it published
+anything.
 
 ### Added
 
@@ -137,8 +140,8 @@ events) carry a `format_version` and follow the same rules.
   licenses, and cargo-binstall metadata.
 - `README.ja.md`.
 
-[Unreleased]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.1.2...v0.2.0
+[Unreleased]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.1.2...v0.2.1
 [0.1.2]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/6r1ntry52o/lazymsbuild/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/6r1ntry52o/lazymsbuild/releases/tag/v0.1.0
