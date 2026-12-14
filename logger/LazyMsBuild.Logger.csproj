@@ -9,6 +9,9 @@
     <RootNamespace>LazyMsBuild.Logger</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Deterministic>true</Deterministic>
+    <!-- Record source and PDB paths under /_/logger/, not the folder the logger was built in
+         (the DLL kept the builder's full path to its PDB). -->
+    <PathMap>$(MSBuildProjectDirectory)\=/_/logger/</PathMap>
     <Version>0.1.0</Version>
     <Product>lazymsbuild</Product>
     <Description>MSBuild logger that records compiler command lines for lazymsbuild.</Description>

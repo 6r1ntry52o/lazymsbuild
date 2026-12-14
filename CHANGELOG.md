@@ -9,6 +9,11 @@ events) carry a `format_version` and follow the same rules.
 
 ## [Unreleased]
 
+### Changed
+
+- The build logger records its PDB and source paths under `/_/logger/` (`PathMap`), not the folder
+  it was built in.
+
 ## [0.2.1] - 2026-12-14
 
 The first release since 0.1.2: 0.2.0 was tagged, but its release build stopped before it published
